@@ -1,0 +1,267 @@
+import * as vscode from "vscode";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { execSync } from "node:child_process";
+import {
+  ContextFacet,
+  formatToon,
+  readContextFacets,
+  readContextIndex,
+  writeCompactIndex,
+  writeFacetFile,
+} from "../core/ContextManifest";
+import {
+  ContextGeneratorService,
+  GenerateResult,
+} from "./ContextGeneratorService";
+
+export interface UpdateResult extends GenerateResult {
+  newEntities: string[];
+  removedEntities: string[];
+  lastChange: string;
+}
+
+const PURPOSE_TABLES = new Set([
+  "react_components",
+  "react_hooks",
+  "angular_components",
+  "angular_services",
+  "node_controllers",
+  "node_routes",
+  "biocore_components",
+  "biocore_application_components",
+]);
+
+export class UpdateContextService {
+  constructor(private readonly rootDir: string) {}
+
+  async update(): Promise<UpdateResult> {
+    const config = vscode.workspace.getConfiguration("fluyo-context");
+    const outputDirRel: string =
+      config.get("outputDirectory") ?? "fluyo/context";
+    const outputDir = path.join(this.rootDir, outputDirRel);
+
+    const oldPurposeMap = readPurposeMap(outputDir);
+    const oldEnrichedIds = new Set(
+      [...oldPurposeMap.entries()]
+        .filter(([, purpose]) => purpose !== "-")
+        .map(([identity]) => identity),
+    );
+
+    const result = await new ContextGeneratorService(this.rootDir).generate();
+    const currentIndex = readContextIndex(outputDir);
+    const currentFacets = readContextFacets(outputDir, currentIndex);
+    const currentIds = new Set<string>();
+    const newEntities = new Set<string>();
+
+    for (const facet of currentFacets) {
+      const purposeIndex = facet.table.columns.indexOf("Purpose");
+      if (purposeIndex < 0 || !isPurposeFacet(facet.logicalName)) continue;
+
+      const updatedRows = facet.table.rows.map((row) => {
+        const identity = entityIdentity(facet, row);
+        currentIds.add(identity);
+        const displayName = entityDisplayName(facet, row);
+        const savedPurpose = oldPurposeMap.get(identity);
+        const currentPurpose = row[purposeIndex] ?? "-";
+
+        if (savedPurpose && savedPurpose !== "-" && currentPurpose === "-") {
+          const updated = [...row];
+          updated[purposeIndex] = savedPurpose;
+          return updated;
+        }
+        if (!savedPurpose || savedPurpose === "-") {
+          newEntities.add(displayName);
+        }
+        return row;
+      });
+
+      writeFacetFile(outputDir, facet, {
+        ...facet.table,
+        rows: updatedRows,
+      });
+    }
+
+    const removedEntities = [...oldEnrichedIds]
+      .filter((identity) => !currentIds.has(identity))
+      .map((identity) => identity.split("|")[1] ?? identity);
+    const lastChange = detectLastChange(this.rootDir);
+
+    const refreshedIndex = readContextIndex(outputDir);
+    const refreshedFacets = readContextFacets(outputDir, refreshedIndex);
+    writeCompactIndex(outputDir, {
+      rootDir: this.rootDir,
+      tables: refreshedFacets.map((facet) => ({
+        ...facet.table,
+        name: facet.physicalName,
+      })),
+      frameworks: refreshedIndex.meta.get("frameworks") ?? "unknown",
+      architecture: refreshedIndex.meta.get("architecture") ?? "generic",
+      architectureConfidence: readNumber(
+        refreshedIndex.meta.get("architecture_confidence"),
+      ),
+      architectureEvidence: splitList(
+        refreshedIndex.meta.get("architecture_evidence"),
+      ),
+      errors: result.errors,
+      tablePrefix: refreshedIndex.tablePrefix,
+      source: refreshedIndex.meta.get("source") ?? "regex",
+      lastChange,
+      newEntities: [...newEntities],
+    });
+    regenerateEnrichPrompt(outputDir, this.rootDir);
+
+    return {
+      ...result,
+      newEntities: [...newEntities],
+      removedEntities,
+      lastChange,
+    };
+  }
+}
+
+function isPurposeFacet(facetName: string): boolean {
+  return PURPOSE_TABLES.has(facetName) || facetName.startsWith("biocore_");
+}
+
+function readPurposeMap(outputDir: string): Map<string, string> {
+  const index = readContextIndex(outputDir);
+  const map = new Map<string, string>();
+
+  for (const facet of readContextFacets(outputDir, index)) {
+    const purposeIndex = facet.table.columns.indexOf("Purpose");
+    if (purposeIndex < 0 || !isPurposeFacet(facet.logicalName)) continue;
+
+    for (const row of facet.table.rows) {
+      map.set(entityIdentity(facet, row), row[purposeIndex] ?? "-");
+    }
+  }
+
+  return map;
+}
+
+function entityIdentity(facet: ContextFacet, row: string[]): string {
+  const nameIndex = facet.table.columns.indexOf("Name");
+  const routeIndex = facet.table.columns.indexOf("RouteId");
+  const idIndex = nameIndex >= 0 ? nameIndex : routeIndex >= 0 ? routeIndex : 0;
+  const fileIndex = facet.table.columns.indexOf("File");
+  const id = row[idIndex] ?? "-";
+  const file = fileIndex >= 0 ? (row[fileIndex] ?? "-") : "-";
+  return `${facet.logicalName}|${id}|${file}`;
+}
+
+function entityDisplayName(facet: ContextFacet, row: string[]): string {
+  const nameIndex = facet.table.columns.indexOf("Name");
+  const routeIndex = facet.table.columns.indexOf("RouteId");
+  return (
+    row[nameIndex >= 0 ? nameIndex : routeIndex >= 0 ? routeIndex : 0] ?? "-"
+  );
+}
+
+function readNumber(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function splitList(value: string | undefined): string[] {
+  return value && value !== "-" ? value.split(",").filter(Boolean) : [];
+}
+
+function detectLastChange(rootDir: string): string {
+  try {
+    const branch = execSync("git rev-parse --abbrev-ref HEAD", {
+      cwd: rootDir,
+      encoding: "utf-8",
+      stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+    const parts = branch.split("/");
+    const slug = parts[parts.length - 1];
+    if (slug && slug !== "HEAD" && slug !== "main" && slug !== "master") {
+      return slug;
+    }
+  } catch {
+    /* git unavailable */
+  }
+
+  const specsDir = findOpenSpecChanges(rootDir);
+  if (specsDir) {
+    try {
+      const changes = fs
+        .readdirSync(specsDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name !== "archive")
+        .sort(
+          (a, b) =>
+            fs.statSync(path.join(specsDir, b.name)).mtimeMs -
+            fs.statSync(path.join(specsDir, a.name)).mtimeMs,
+        );
+      if (changes.length > 0) return changes[0].name;
+    } catch {
+      /* skip */
+    }
+  }
+
+  return "-";
+}
+
+function findOpenSpecChanges(rootDir: string): string | null {
+  let dir = path.dirname(rootDir);
+  for (let i = 0; i < 4; i++) {
+    const candidate = path.join(dir, "pco-mkp-specs", "openspec", "changes");
+    if (fs.existsSync(candidate)) return candidate;
+    const direct = path.join(dir, "openspec", "changes");
+    if (fs.existsSync(direct)) return direct;
+    dir = path.dirname(dir);
+  }
+  return null;
+}
+
+function regenerateEnrichPrompt(outputDir: string, rootDir: string): void {
+  const index = readContextIndex(outputDir);
+  const facets = readContextFacets(outputDir, index).filter((facet) => {
+    const purposeIndex = facet.table.columns.indexOf("Purpose");
+    return (
+      purposeIndex >= 0 &&
+      isPurposeFacet(facet.logicalName) &&
+      facet.table.rows.some((row) => (row[purposeIndex] ?? "-") === "-")
+    );
+  });
+  const promptPath = path.join(outputDir, "_enrich.prompt.md");
+
+  if (facets.length === 0) {
+    if (fs.existsSync(promptPath)) fs.unlinkSync(promptPath);
+    return;
+  }
+
+  const entityList = facets
+    .flatMap((facet) =>
+      facet.table.rows.map(
+        (row) => `- ${facet.logicalName}: ${entityDisplayName(facet, row)}`,
+      ),
+    )
+    .join("\n");
+  const blocks = facets
+    .map((facet) => formatToon({ ...facet.table, name: facet.logicalName }))
+    .join("\n\n");
+  const indexContent = fs.existsSync(path.join(outputDir, "index.toon"))
+    ? fs.readFileSync(path.join(outputDir, "index.toon"), "utf-8")
+    : "";
+
+  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+
+Fill only the \`Purpose\` cells in the facet blocks below.
+Preserve all rows and non-Purpose values. Return only updated facet TOON blocks.
+
+## Entities
+${entityList}
+
+## Compact index
+\`\`\`toon
+${indexContent}\`\`\`
+
+## Facets
+\`\`\`toon
+${blocks}\`\`\`
+`;
+  fs.writeFileSync(promptPath, prompt, "utf-8");
+}

@@ -1,0 +1,120 @@
+{
+  "name": "fluyo-context",
+  "displayName": "Fluyo Context",
+  "description": "Generates compact TOON context files from React, Angular, and Node.js codebases for AI-assisted development",
+  "version": "0.1.1",
+  "publisher": "fluyo",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "fluyo-context.generate",
+        "title": "Fluyo: Generate Project Context"
+      },
+      {
+        "command": "fluyo-context.copyContext",
+        "title": "Fluyo: Copy Context to Clipboard"
+      },
+      {
+        "command": "fluyo-context.enrich",
+        "title": "Fluyo: Enrich Context (Semantic)"
+      },
+      {
+        "command": "fluyo-context.update",
+        "title": "Fluyo: Update Project Context"
+      },
+      {
+        "command": "fluyo-context.quickPick",
+        "title": "Fluyo: Commands"
+      },
+      {
+        "command": "fluyo-context.showGraph",
+        "title": "Fluyo: Show Relationship Graph"
+      },
+      {
+        "command": "fluyo-context.showGraphForFile",
+        "title": "Fluyo: Show Graph for This Table"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "fluyo-context.showGraphForFile",
+          "when": "resourceExtname == .toon",
+          "group": "fluyo"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "fluyo-context.showGraphForFile",
+          "when": "resourceExtname == .toon",
+          "group": "fluyo"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "fluyo-context.showGraphForFile",
+          "when": "resourceExtname == .toon"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Fluyo Context",
+      "properties": {
+        "fluyo-context.scanDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "src",
+            "react",
+            "app",
+            "lib"
+          ],
+          "description": "Source directories to scan within the workspace root and every discovered nested package"
+        },
+        "fluyo-context.outputDirectory": {
+          "type": "string",
+          "default": "fluyo/context",
+          "description": "Output directory for .toon files (relative to project root)"
+        },
+        "fluyo-context.tablePrefix": {
+          "type": "string",
+          "default": "",
+          "description": "Optional prefix for all TOON table names"
+        },
+        "fluyo-context.architectureProfile": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "generic",
+            "biocore",
+            "biocore-application"
+          ],
+          "default": "auto",
+          "description": "Architecture profile used for specialized context scanners"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.20.0",
+    "typescript": "^5.3.0"
+  }
+}

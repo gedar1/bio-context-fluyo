@@ -1,0 +1,374 @@
+import * as vscode from "vscode";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  discoverPackageJsonPaths,
+  resolveProjectSourceDirectories,
+} from "../core/ProjectDiscovery";
+import { TableStructure } from "../core/TableStructure";
+import { Scanner } from "../core/scanners/Scanner";
+import {
+  collectFiles,
+  ReactComponentScanner,
+} from "../core/scanners/react/ReactComponentScanner";
+import { ReactHookScanner } from "../core/scanners/react/ReactHookScanner";
+import { AngularComponentScanner } from "../core/scanners/angular/AngularComponentScanner";
+import { AngularServiceScanner } from "../core/scanners/angular/AngularServiceScanner";
+import { NodeControllerScanner } from "../core/scanners/node/NodeControllerScanner";
+import { NodeRouteScanner } from "../core/scanners/node/NodeRouteScanner";
+import { DependencyScanner } from "../core/scanners/common/DependencyScanner";
+import { RelationshipScanner } from "../core/scanners/common/RelationshipScanner";
+import { AIFallbackScanner } from "./AIFallbackScanner";
+import {
+  ArchitectureProfileId,
+  detectArchitectureProfile,
+} from "../core/scanners/architecture/ArchitectureProfile";
+import {
+  formatToon,
+  logicalFacetName,
+  parseToon,
+  writeCompactIndex,
+} from "../core/ContextManifest";
+import { BioCoreArchitectureScanner } from "../core/scanners/architecture/BioCoreArchitectureScanner";
+import { BioCoreApplicationScanner } from "../core/scanners/architecture/BioCoreApplicationScanner";
+import { BioCoreProfileScanner } from "../core/scanners/architecture/BioCoreProfileScanner";
+import { BioCoreRegistryScanner } from "../core/scanners/architecture/BioCoreRegistryScanner";
+import { NodeMountScanner } from "../core/scanners/node/NodeMountScanner";
+
+const ENTITY_FACETS = new Set([
+  "react_components",
+  "react_hooks",
+  "angular_components",
+  "angular_services",
+  "node_controllers",
+  "node_routes",
+  "biocore_cells",
+  "biocore_profiles",
+  "biocore_components",
+  "biocore_application_components",
+]);
+
+export interface GenerateResult {
+  tablesWritten: number;
+  totalRows: number;
+  outputDir: string;
+  errors: string[];
+}
+
+type Frameworks = { react: boolean; angular: boolean; node: boolean };
+
+export class ContextGeneratorService {
+  constructor(private readonly rootDir: string) {}
+
+  async generate(): Promise<GenerateResult> {
+    const config = vscode.workspace.getConfiguration("fluyo-context");
+    const configuredScanDirs: string[] = config.get("scanDirectories") ?? [
+      "src",
+      "react",
+      "app",
+      "lib",
+    ];
+    const outputDirRel: string =
+      config.get("outputDirectory") ?? "fluyo/context";
+    const tablePrefix: string = config.get("tablePrefix") ?? "";
+
+    const outputDir = path.join(this.rootDir, outputDirRel);
+    const errors: string[] = [];
+    const scanDirs = resolveProjectSourceDirectories(
+      this.rootDir,
+      configuredScanDirs,
+    );
+    const frameworks = detectFrameworks(this.rootDir, scanDirs);
+    const requestedProfile: string =
+      config.get("architectureProfile") ?? "auto";
+    const architecture = detectArchitectureProfile(
+      this.rootDir,
+      scanDirs,
+      requestedProfile,
+    );
+    const scanners = buildScanners(frameworks, architecture.profile);
+
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
+
+    const tables: TableStructure[] = [];
+    for (const scanner of scanners) {
+      try {
+        const result = await scanner.scan(this.rootDir, scanDirs);
+        errors.push(...result.errors);
+        if (!result.table.isEmpty()) {
+          if (tablePrefix) {
+            result.table.name = `${tablePrefix}${result.table.name}`;
+          }
+          tables.push(result.table);
+          writeFacetTable(outputDir, result.table);
+        }
+      } catch (err) {
+        errors.push(
+          `Scanner ${scanner.facetName} failed: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    let source = "regex";
+    const entityRows = tables
+      .filter((table) =>
+        ENTITY_FACETS.has(logicalFacetName(table.name, tablePrefix)),
+      )
+      .reduce((sum, table) => sum + table.rows.length, 0);
+
+    if (entityRows === 0) {
+      let models: readonly vscode.LanguageModelChat[] = [];
+      try {
+        models = await vscode.lm.selectChatModels({ vendor: "copilot" });
+      } catch {
+        /* unavailable */
+      }
+
+      if (models.length > 0) {
+        const fallback = new AIFallbackScanner();
+        const result = await fallback.scan(this.rootDir, scanDirs, models);
+        errors.push(...result.errors);
+        if (result.toonContent) {
+          const fallbackTables = writeAIFallbackToon(
+            outputDir,
+            result.toonContent,
+            errors,
+            tablePrefix,
+          );
+          for (const fallbackTable of fallbackTables) {
+            const existingIndex = tables.findIndex(
+              (table) =>
+                logicalFacetName(table.name, tablePrefix) ===
+                logicalFacetName(fallbackTable.name, tablePrefix),
+            );
+            if (existingIndex >= 0) tables[existingIndex] = fallbackTable;
+            else tables.push(fallbackTable);
+          }
+          source = "ai-fallback";
+        }
+      }
+    }
+
+    writeCompactIndex(outputDir, {
+      rootDir: this.rootDir,
+      tables,
+      frameworks: frameworkList(frameworks),
+      architecture: architecture.profile,
+      architectureConfidence: architecture.confidence,
+      architectureEvidence: architecture.evidence,
+      errors,
+      tablePrefix,
+      source,
+    });
+    writeEnrichPrompt(outputDir, this.rootDir, tables, tablePrefix);
+
+    const totalRows = tables.reduce((sum, table) => sum + table.rows.length, 0);
+    return { tablesWritten: tables.length + 1, totalRows, outputDir, errors };
+  }
+}
+
+type PackageJson = {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+};
+
+function detectFrameworks(rootDir: string, scanDirs: string[]): Frameworks {
+  const result = { react: false, angular: false, node: false };
+  let hasUnreadableManifest = false;
+
+  for (const pkgPath of discoverPackageJsonPaths(rootDir)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as PackageJson;
+      const dependencies = { ...pkg.dependencies, ...pkg.devDependencies };
+      result.react ||= "react" in dependencies || "react-dom" in dependencies;
+      result.angular ||= "@angular/core" in dependencies;
+      result.node ||=
+        "@nestjs/core" in dependencies ||
+        "express" in dependencies ||
+        "fastify" in dependencies ||
+        "koa" in dependencies;
+    } catch {
+      hasUnreadableManifest = true;
+    }
+  }
+
+  if (!result.react) {
+    result.react = hasSourceFiles(rootDir, scanDirs, [".tsx", ".jsx"]);
+  }
+  if (hasUnreadableManifest) result.react = result.angular = result.node = true;
+  return result;
+}
+
+function hasSourceFiles(
+  rootDir: string,
+  scanDirs: string[],
+  extensions: string[],
+): boolean {
+  const errors: string[] = [];
+  return scanDirs.some(
+    (dir) =>
+      collectFiles(path.resolve(rootDir, dir), extensions, errors).length > 0,
+  );
+}
+
+function buildScanners(
+  fw: Frameworks,
+  architecture: ArchitectureProfileId,
+): Scanner[] {
+  const scanners: Scanner[] = [new DependencyScanner()];
+
+  if (fw.react) {
+    scanners.push(new ReactComponentScanner(), new ReactHookScanner());
+  }
+  if (fw.angular) {
+    scanners.push(new AngularComponentScanner(), new AngularServiceScanner());
+  }
+  if (fw.node) {
+    scanners.push(new NodeControllerScanner(), new NodeRouteScanner());
+  }
+
+  if (architecture === "biocore") {
+    scanners.push(
+      new BioCoreRegistryScanner(),
+      new BioCoreProfileScanner(),
+      new BioCoreArchitectureScanner(),
+    );
+  } else if (architecture === "biocore-application") {
+    scanners.push(new BioCoreApplicationScanner(), new NodeMountScanner());
+  }
+
+  scanners.push(new RelationshipScanner());
+  return scanners;
+}
+
+function frameworkList(frameworks: Frameworks): string {
+  return (
+    Object.entries(frameworks)
+      .filter(([, enabled]) => enabled)
+      .map(([name]) => name)
+      .join(",") || "unknown"
+  );
+}
+
+function writeFacetTable(outputDir: string, table: TableStructure): void {
+  fs.writeFileSync(
+    path.join(outputDir, `${table.name}.toon`),
+    `${table.toToon()}\n`,
+    "utf-8",
+  );
+}
+
+function writeEnrichPrompt(
+  outputDir: string,
+  rootDir: string,
+  tables: TableStructure[],
+  tablePrefix: string,
+): void {
+  const enrichable = tables.filter((table) => {
+    const logicalName = logicalFacetName(table.name, tablePrefix);
+    const purposeIndex = table.columns.indexOf("Purpose");
+    return (
+      purposeIndex >= 0 &&
+      /(components|hooks|services|controllers|routes)/.test(logicalName) &&
+      table.rows.some((row) => (row[purposeIndex] ?? "-") === "-")
+    );
+  });
+  const promptPath = path.join(outputDir, "_enrich.prompt.md");
+
+  if (enrichable.length === 0) {
+    if (fs.existsSync(promptPath)) fs.unlinkSync(promptPath);
+    return;
+  }
+
+  const indexPath = path.join(outputDir, "index.toon");
+  const indexContent = fs.existsSync(indexPath)
+    ? fs.readFileSync(indexPath, "utf-8")
+    : "";
+  const blocks = enrichable
+    .map((table) =>
+      formatToon({
+        name: logicalFacetName(table.name, tablePrefix),
+        columns: table.columns,
+        rows: table.rows,
+      }),
+    )
+    .join("\n\n");
+  const entityList = enrichable
+    .flatMap((table) => {
+      const nameColumn = table.columns.indexOf("Name");
+      const routeColumn = table.columns.indexOf("RouteId");
+      const nameIndex =
+        nameColumn >= 0 ? nameColumn : routeColumn >= 0 ? routeColumn : 0;
+      return table.rows.map(
+        (row) =>
+          `- ${logicalFacetName(table.name, tablePrefix)}: ${row[nameIndex] ?? "-"}`,
+      );
+    })
+    .join("\n");
+
+  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+
+Fill only the \`Purpose\` cells in the facet blocks below.
+Rules:
+- 1 sentence, business-focused (what problem it solves, not how it works)
+- Max 80 characters
+- Use \`-\` only for pure config/utility files with no business purpose
+- Preserve every table, column, row, and non-Purpose value exactly
+- Return ONLY the updated facet TOON blocks inside a \`\`\`toon block
+- Do not return meta, facet_stats, or architecture_summary
+
+## Entities to enrich
+${entityList}
+
+## Compact context index
+\`\`\`toon
+${indexContent}\`\`\`
+
+## Facet blocks
+\`\`\`toon
+${blocks}\`\`\`
+`;
+
+  fs.writeFileSync(promptPath, prompt, "utf-8");
+}
+
+function writeAIFallbackToon(
+  outputDir: string,
+  toonContent: string,
+  errors: string[],
+  tablePrefix: string,
+): TableStructure[] {
+  const written: TableStructure[] = [];
+  const parsed = parseToon(toonContent);
+
+  for (const table of parsed) {
+    if (
+      !table.name ||
+      ["meta", "facet_stats", "architecture_summary"].includes(table.name)
+    ) {
+      continue;
+    }
+
+    const physicalName =
+      tablePrefix && table.name.startsWith(tablePrefix)
+        ? table.name
+        : `${tablePrefix}${table.name}`;
+    const outputTable = new TableStructure(
+      physicalName,
+      table.columns,
+      table.rows,
+    );
+    try {
+      writeFacetTable(outputDir, outputTable);
+      written.push(outputTable);
+    } catch (err) {
+      errors.push(
+        `Failed to write ${outputTable.name}.toon: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  return written;
+}
