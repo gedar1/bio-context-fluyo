@@ -143,13 +143,40 @@ function parseStrictToon(content: string): ToonTable[] {
   if (tables.length === 0)
     throw new EnrichResponseError("La respuesta no contiene tablas TOON.");
   const seen = new Set<string>();
-  for (const line of content.split(/\r?\n/)) {
+  let activeTable = false;
+  let hasColumns = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
     if (!line.trim()) continue;
-    if (!line.startsWith("--- ") && !line.includes(" | ")) {
+    if (line.startsWith("--- ")) {
+      if (activeTable && !hasColumns) {
+        throw new EnrichResponseError(
+          "TOON inválido: cada tabla debe declarar sus columnas.",
+        );
+      }
+      activeTable = true;
+      hasColumns = false;
+      continue;
+    }
+    if (!activeTable) {
       throw new EnrichResponseError(
-        "TOON inválido: cada línea debe pertenecer a una tabla.",
+        "TOON inválido: no puede haber contenido antes de la primera tabla.",
       );
     }
+    if (!hasColumns) {
+      hasColumns = true;
+      continue;
+    }
+    if (!line.includes(" | ")) {
+      throw new EnrichResponseError(
+        "TOON inválido: cada fila debe pertenecer a la tabla activa.",
+      );
+    }
+  }
+  if (activeTable && !hasColumns) {
+    throw new EnrichResponseError(
+      "TOON inválido: cada tabla debe declarar sus columnas.",
+    );
   }
   for (const table of tables) {
     if (
