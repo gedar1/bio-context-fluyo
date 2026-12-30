@@ -288,10 +288,10 @@ function readReview(file: string): Map<string, ExpertReview> {
     for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
       const cells = line.split("|").map((cell) => cell.trim());
       if (
-        cells.length >= 6 &&
+        cells.length >= 7 &&
         cells[1] &&
         cells[1] !== "Identity" &&
-        cells[5] === "expert"
+        cells[6] === "expert"
       ) {
         const identity = cells[1].replace(/::/g, "|");
         if (cells[3] !== "-" || cells[4] !== "-") {
