@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Separar y preservar Purpose, documentación técnica y ontología experta a través de Generate, Enrich y Update, usando domain-review.md como flujo pendiente y trazable.",
+  "status": "completed",
+  "steps": [
+    "Ajustar src/services/ContextGeneratorService.ts para generar/explicar fluyo/context/domain-review.md con identidad facet|Name|File, estado pending y aplicación exclusiva de filas expert; no inventar ni autoaprobar DomainConcept/BusinessRule.",
+    "Modificar src/services/UpdateContextService.ts para conservar Purpose y DomainConcept/BusinessRule expert por identidad, regenerar campos derivados JSDoc y reportar entidades removidas sin convertir documentación automática en autoridad ontológica.",
+    "Modificar src/commands/generate.ts y su contrato de Enrich para que Copilot solo actualice Purpose y preserve Description, Params, Returns, DomainConcept, BusinessRule y Provenance; mantener índice y archivos TOON compatibles.",
+    "Añadir metadata de versión de enriquecimiento solo si encaja en ContextManifest sin romper lectores, y documentar el ciclo de revisión para la persona experta."
+  ],
+  "acceptance_criteria": [
+    "domain-review.md se crea con filas pending y solo una edición explícita a expert aplica los campos ontológicos.",
+    "Generate -> Enrich -> Update conserva Purpose y ontología expert, mientras un cambio JSDoc actualiza solo campos técnicos.",
+    "La respuesta de Enrich no puede sobrescribir campos distintos de Purpose.",
+    "index.toon y las facetas siguen siendo parseables por ContextManifest."
+  ],
+  "verification": [
+    "npm run compile",
+    "Flujo manual Generate, revisión expert, Enrich y Update en fixture; comprobar columnas y valores por identidad"
+  ],
+  "blocked_reason": null,
+  "findings": "FEAT-002 implementada: Update conserva Purpose y los valores DomainConcept/BusinessRule marcados como expert por identidad, incluso al regenerar documentación técnica; Generate mantiene y amplía domain-review.md sin promover pending; Enrich aplica únicamente Purpose también para índices legacy. El artefacto domain-review.md documenta Generate → revisión experta → Update/Graph, identidad y autoridad por campo. FEAT-003 debe validar visualmente que Description, DomainConcept, BusinessRule y Provenance llegan y se muestran como texto seguro en las cards, además del flujo completo en el fixture. Verificación ejecutada: npm run compile OK; no existe comando de tests; validación interactiva Generate/Enrich/Update/Graph queda pendiente."
+}

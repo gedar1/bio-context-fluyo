@@ -3,6 +3,10 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { ContextGeneratorService } from "../services/ContextGeneratorService";
 import { UpdateContextService } from "../services/UpdateContextService";
+import {
+  applyEnrichResponse,
+  EnrichResponseError,
+} from "../services/EnrichResponseService";
 import { GraphPanel } from "../core/GraphPanel";
 import { checkContextStaleness, StalenessInfo } from "../core/StalenessCheck";
 import {
@@ -79,6 +83,60 @@ export async function copyContextCommand(): Promise<void> {
   );
 }
 
+export async function copyEnrichPromptCommand(): Promise<void> {
+  const rootDir = await pickWorkspaceFolder();
+  if (!rootDir) return;
+  const outputDirRel: string =
+    vscode.workspace.getConfiguration("fluyo-context").get("outputDirectory") ??
+    "fluyo/context";
+  const promptPath = path.join(rootDir, outputDirRel, "_enrich.prompt.md");
+  if (!fs.existsSync(promptPath)) {
+    vscode.window.showWarningMessage(
+      "Fluyo Context: No _enrich.prompt.md found. Generate or update context first.",
+    );
+    return;
+  }
+  const content = fs.readFileSync(promptPath, "utf-8");
+  await vscode.env.clipboard.writeText(content);
+  vscode.window.showInformationMessage(
+    `Fluyo Context: _enrich.prompt.md copied to clipboard (${content.length} chars).`,
+  );
+}
+
+export async function applyEnrichResponseCommand(): Promise<void> {
+  const rootDir = await pickWorkspaceFolder();
+  if (!rootDir) return;
+  const outputDirRel: string =
+    vscode.workspace.getConfiguration("fluyo-context").get("outputDirectory") ??
+    "fluyo/context";
+  const contextDir = path.join(rootDir, outputDirRel);
+  const responsePath = path.join(contextDir, "_enrich.response.toon");
+  if (!fs.existsSync(responsePath)) {
+    vscode.window.showWarningMessage(
+      "Fluyo Context: No _enrich.response.toon found. Save Kiro's response there first.",
+    );
+    return;
+  }
+  try {
+    const summary = applyEnrichResponse(
+      contextDir,
+      rootDir,
+      fs.readFileSync(responsePath, "utf-8"),
+    );
+    vscode.window.showInformationMessage(
+      `Fluyo Context: Applied ${summary.changed} Purpose changes in ${summary.tables} facets (${summary.rows} rows).`,
+    );
+  } catch (error) {
+    const message =
+      error instanceof EnrichResponseError
+        ? error.message
+        : (error as Error).message;
+    vscode.window.showErrorMessage(
+      `Fluyo Context: Response rejected; no context files were changed. ${message}`,
+    );
+  }
+}
+
 export async function enrichCommand(): Promise<void> {
   const rootDir = await pickWorkspaceFolder();
   if (!rootDir) return;
@@ -151,28 +209,10 @@ export async function enrichCommand(): Promise<void> {
         return;
       }
 
-      const enrichedToon = toonMatch[1].trim() + "\n";
-      const index = readContextIndex(contextDir);
-      if (index.compact) {
-        const updated = applyCompactEnrichment(
-          contextDir,
-          index,
-          parseToon(enrichedToon),
-        );
-        if (updated === 0) {
-          vscode.window.showErrorMessage(
-            "Fluyo Context: Copilot response did not contain a valid Purpose facet.",
-          );
-          return;
-        }
-        rebuildCompactIndex(contextDir, rootDir, index);
-      } else {
-        fs.writeFileSync(indexPath, enrichedToon, "utf-8");
-        syncIndividualToons(contextDir, enrichedToon);
-      }
-
+      const responsePath = path.join(contextDir, "_enrich.response.toon");
+      fs.writeFileSync(responsePath, toonMatch[1].trim() + "\n", "utf-8");
       vscode.window.showInformationMessage(
-        "Fluyo Context: Enrichment complete — Purpose column updated in facet files.",
+        "Fluyo Context: Response saved to _enrich.response.toon. Review it, then run Apply Enrich Response.",
       );
     },
   );
@@ -262,7 +302,49 @@ function rebuildCompactIndex(
   });
 }
 
-// Parses the enriched index.toon for legacy projects and rewrites each individual .toon file
+function applyLegacyPurposeEnrichment(
+  contextDir: string,
+  index: ReturnType<typeof readContextIndex>,
+  responseTables: ReturnType<typeof parseToon>,
+): number {
+  const targets = new Map(
+    readContextFacets(contextDir, index).map((facet) => [
+      facet.logicalName,
+      facet,
+    ]),
+  );
+  let updatedCount = 0;
+  for (const response of responseTables) {
+    const target = targets.get(
+      logicalFacetName(response.name, index.tablePrefix),
+    );
+    const responsePurpose = response.columns.indexOf("Purpose");
+    const targetPurpose = target?.table.columns.indexOf("Purpose") ?? -1;
+    if (!target || responsePurpose < 0 || targetPurpose < 0) continue;
+    const responseRows = new Map(
+      response.rows.map((row) => [rowIdentity(response.columns, row), row]),
+    );
+    let changed = false;
+    const rows = target.table.rows.map((row) => {
+      const purpose = responseRows.get(
+        rowIdentity(target.table.columns, row),
+      )?.[responsePurpose];
+      if (!purpose || purpose === "-" || row[targetPurpose] === purpose)
+        return row;
+      const updated = [...row];
+      updated[targetPurpose] = purpose;
+      changed = true;
+      return updated;
+    });
+    if (changed) {
+      writeFacetFile(contextDir, target, { ...target.table, rows });
+      updatedCount++;
+    }
+  }
+  return updatedCount;
+}
+
+// Legacy indexes are updated through the same field allow-list as compact indexes.
 function syncIndividualToons(contextDir: string, indexContent: string): void {
   const sections = indexContent.split(/\n(?=---\s)/);
 
@@ -505,8 +587,19 @@ export async function quickPickCommand(): Promise<void> {
       cmd: "fluyo-context.enrich",
     },
     {
+      label: "$(clippy) Copy Enrich Prompt to Clipboard",
+      detail:
+        "Copy _enrich.prompt.md to Kiro, then save its response in _enrich.response.toon",
+      cmd: "fluyo-context.copyEnrichPrompt",
+    },
+    {
+      label: "$(check) Apply Enrich Response",
+      detail: "Validate _enrich.response.toon and apply only Purpose changes",
+      cmd: "fluyo-context.applyEnrichResponse",
+    },
+    {
       label: "$(graph) Show Relationship Graph",
-      detail: "Force-directed graph of dependencies",
+      detail: "Explore relationships between context facets",
       cmd: "fluyo-context.showGraph",
     },
     {

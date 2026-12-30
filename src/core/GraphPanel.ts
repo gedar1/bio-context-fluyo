@@ -16,6 +16,7 @@ interface GraphEdge {
   from: string;
   to: string;
   relation: string;
+  confidence?: number; // Add confidence score from TypeSafe
 }
 
 interface GraphPayload {
@@ -145,12 +146,20 @@ export class GraphPanel {
   </div>
   <div id="tooltip"></div>
   <script nonce="${nonce}">
-    window.__GRAPH__ = ${JSON.stringify(data)};
+    window.__GRAPH__ = ${serializeForHtmlScript(data)};
   </script>
   <script nonce="${nonce}" src="${viewerJsUri}"></script>
 </body>
 </html>`;
   }
+}
+
+function serializeForHtmlScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function buildGraphData(contextDir: string): GraphData {
@@ -314,12 +323,18 @@ function buildGraphData(contextDir: string): GraphData {
       const from = row[fi >= 0 ? fi : 0];
       const to = row[ti >= 0 ? ti : 1];
       if (!from || !to || from === "-" || to === "-") continue;
+
+      // Extract confidence if available (from semantic_relationships table)
+      const ci = relTable.columns.indexOf("Confidence");
+      const confidence = ci >= 0 && row[ci] ? parseFloat(row[ci]) : undefined;
+
       nodeIds.add(from);
       nodeIds.add(to);
       edges.push({
         from,
         to,
         relation: ri >= 0 ? (row[ri] ?? "imports") : "imports",
+        confidence,
       });
     }
   }

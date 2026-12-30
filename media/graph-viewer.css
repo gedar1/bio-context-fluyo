@@ -381,6 +381,21 @@ body.light .leg {
   border-radius: 3px;
   flex-shrink: 0;
 }
+.leg-sep {
+  color: #45475a;
+  margin: 0 4px;
+}
+body.light .leg-sep {
+  color: #ccd0da;
+}
+.leg-conf {
+  gap: 6px;
+}
+.leg-line {
+  display: inline-block;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
 
 /* Canvas — right margin leaves room for the sidebar */
 #canvas-wrap {

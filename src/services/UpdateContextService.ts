@@ -49,6 +49,7 @@ export class UpdateContextService {
     );
 
     const result = await new ContextGeneratorService(this.rootDir).generate();
+    const oldExpertMap = readExpertReviewMap(outputDir);
     const currentIndex = readContextIndex(outputDir);
     const currentFacets = readContextFacets(outputDir, currentIndex);
     const currentIds = new Set<string>();
@@ -63,17 +64,40 @@ export class UpdateContextService {
         currentIds.add(identity);
         const displayName = entityDisplayName(facet, row);
         const savedPurpose = oldPurposeMap.get(identity);
+        const savedExpert = oldExpertMap.get(identity);
         const currentPurpose = row[purposeIndex] ?? "-";
+        const updated = [...row];
 
         if (savedPurpose && savedPurpose !== "-" && currentPurpose === "-") {
-          const updated = [...row];
           updated[purposeIndex] = savedPurpose;
-          return updated;
+        }
+        if (savedExpert) {
+          if (savedExpert.domainConceptExpert) {
+            preserveExpertValue(
+              updated,
+              facet.table.columns,
+              "DomainConcept",
+              savedExpert.domainConcept,
+            );
+          }
+          if (savedExpert.businessRuleExpert) {
+            preserveExpertValue(
+              updated,
+              facet.table.columns,
+              "BusinessRule",
+              savedExpert.businessRule,
+            );
+          }
+          preserveExpertProvenance(updated, facet.table.columns, savedExpert);
+        } else {
+          clearExpertValue(updated, facet.table.columns, "DomainConcept");
+          clearExpertValue(updated, facet.table.columns, "BusinessRule");
+          removeExpertProvenance(updated, facet.table.columns);
         }
         if (!savedPurpose || savedPurpose === "-") {
           newEntities.add(displayName);
         }
-        return row;
+        return updated;
       });
 
       writeFacetFile(outputDir, facet, {
@@ -122,6 +146,81 @@ export class UpdateContextService {
 
 function isPurposeFacet(facetName: string): boolean {
   return PURPOSE_TABLES.has(facetName) || facetName.startsWith("biocore_");
+}
+
+type ExpertValues = {
+  domainConcept: string;
+  businessRule: string;
+  domainConceptExpert: boolean;
+  businessRuleExpert: boolean;
+};
+
+function readExpertReviewMap(outputDir: string): Map<string, ExpertValues> {
+  const map = new Map<string, ExpertValues>();
+  const reviewPath = path.join(outputDir, "domain-review.md");
+  if (!fs.existsSync(reviewPath)) return map;
+
+  try {
+    for (const line of fs.readFileSync(reviewPath, "utf8").split(/\r?\n/)) {
+      const cells = line.split("|").map((cell) => cell.trim());
+      if (cells.length < 7 || !cells[2] || cells[2] === "Identity") continue;
+      if (cells[6] !== "expert") continue;
+      const identity = cells[2].replace(/::/g, "|");
+      map.set(identity, {
+        domainConcept: cells[4] || "-",
+        businessRule: cells[5] || "-",
+        domainConceptExpert: cells[4] !== "-" && cells[4] !== "",
+        businessRuleExpert: cells[5] !== "-" && cells[5] !== "",
+      });
+    }
+  } catch {
+    /* A review file is optional and must not block Update. */
+  }
+  return map;
+}
+
+function clearExpertValue(
+  row: string[],
+  columns: string[],
+  field: string,
+): void {
+  const index = columns.indexOf(field);
+  if (index >= 0) row[index] = "-";
+}
+
+function preserveExpertValue(
+  row: string[],
+  columns: string[],
+  field: string,
+  value: string,
+): void {
+  const index = columns.indexOf(field);
+  if (index >= 0 && value && value !== "-") row[index] = value;
+}
+
+function preserveExpertProvenance(
+  row: string[],
+  columns: string[],
+  expert: ExpertValues,
+): void {
+  const index = columns.indexOf("Provenance");
+  if (index < 0) return;
+  const values = new Set((row[index] ?? "").split(";").filter(Boolean));
+  if (expert.domainConceptExpert) values.add("DomainConcept=expert");
+  if (expert.businessRuleExpert) values.add("BusinessRule=expert");
+  row[index] = [...values].join(";") || "-";
+}
+
+function removeExpertProvenance(row: string[], columns: string[]): void {
+  const index = columns.indexOf("Provenance");
+  if (index < 0) return;
+  const values = (row[index] ?? "")
+    .split(";")
+    .filter(
+      (value) =>
+        value !== "DomainConcept=expert" && value !== "BusinessRule=expert",
+    );
+  row[index] = values.join(";") || "-";
 }
 
 function readPurposeMap(outputDir: string): Map<string, string> {
@@ -247,10 +346,17 @@ function regenerateEnrichPrompt(outputDir: string, rootDir: string): void {
     ? fs.readFileSync(path.join(outputDir, "index.toon"), "utf-8")
     : "";
 
-  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+  const prompt = `# Fluyo: Semantic Enrichment for Kiro — ${path.basename(rootDir)}
 
-Fill only the \`Purpose\` cells in the facet blocks below.
-Preserve all rows and non-Purpose values. Return only updated facet TOON blocks.
+Use this prompt directly in Kiro.
+Rules for the response:
+- Preserve every existing facet, row, and column exactly; do not add or remove entities.
+- Modify only the value of \`Purpose\`.
+- Do not alter \`Description\`, \`Params\`, \`Returns\`, \`DomainConcept\`, \`BusinessRule\`, or \`Provenance\`.
+- Do not edit facet TOON files directly.
+- Do not modify source files or any files other than the requested response.
+- Return exactly one external TOON block fenced with \`\`\`toon, with no explanation before or after it.
+- Save the response in \`fluyo/context/_enrich.response.toon\`.
 
 ## Entities
 ${entityList}

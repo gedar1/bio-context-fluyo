@@ -18,7 +18,9 @@ import { NodeControllerScanner } from "../core/scanners/node/NodeControllerScann
 import { NodeRouteScanner } from "../core/scanners/node/NodeRouteScanner";
 import { DependencyScanner } from "../core/scanners/common/DependencyScanner";
 import { RelationshipScanner } from "../core/scanners/common/RelationshipScanner";
+import { SemanticRelationshipScanner } from "../core/scanners/common/SemanticRelationshipScanner";
 import { AIFallbackScanner } from "./AIFallbackScanner";
+import { TypeSafeFallbackScanner } from "./TypeSafeFallbackScanner";
 import {
   ArchitectureProfileId,
   detectArchitectureProfile,
@@ -34,6 +36,7 @@ import { BioCoreApplicationScanner } from "../core/scanners/architecture/BioCore
 import { BioCoreProfileScanner } from "../core/scanners/architecture/BioCoreProfileScanner";
 import { BioCoreRegistryScanner } from "../core/scanners/architecture/BioCoreRegistryScanner";
 import { NodeMountScanner } from "../core/scanners/node/NodeMountScanner";
+import { enrichReactTables } from "./JsDocEnrichmentService";
 
 const ENTITY_FACETS = new Set([
   "react_components",
@@ -46,6 +49,7 @@ const ENTITY_FACETS = new Set([
   "biocore_profiles",
   "biocore_components",
   "biocore_application_components",
+  "semantic_relationships", // Added for semantic relationship classification
 ]);
 
 export interface GenerateResult {
@@ -127,8 +131,36 @@ export class ContextGeneratorService {
       }
 
       if (models.length > 0) {
-        const fallback = new AIFallbackScanner();
-        const result = await fallback.scan(this.rootDir, scanDirs, models);
+        // Check if TypeSafe is enabled and has API key
+        const enableSemantic: boolean =
+          config.get("enableSemanticScanning") ?? true;
+        const apiKey: string | undefined = config.get("typesafeApiKey");
+        const allowProjectData: boolean =
+          config.get("typesafeAllowProjectData") ?? false;
+        const useClassificationMode: string =
+          config.get("fallbackClassificationMode") ?? "auto";
+
+        let result;
+
+        // TypeSafe is opt-in beyond the API key because this sends project data externally.
+        if (
+          enableSemantic &&
+          allowProjectData &&
+          apiKey &&
+          useClassificationMode !== "llm-only"
+        ) {
+          // Use TypeSafeFallbackScanner (fast, cheap, structured)
+          const tsScanner = new TypeSafeFallbackScanner();
+          result = await tsScanner.scan(this.rootDir, scanDirs, models);
+          source =
+            result.source === "typesafe" ? "typesafe-fallback" : "ai-fallback";
+        } else {
+          // Use traditional LLM fallback
+          const fallback = new AIFallbackScanner();
+          result = await fallback.scan(this.rootDir, scanDirs, models);
+          source = "ai-fallback";
+        }
+
         errors.push(...result.errors);
         if (result.toonContent) {
           const fallbackTables = writeAIFallbackToon(
@@ -146,10 +178,20 @@ export class ContextGeneratorService {
             if (existingIndex >= 0) tables[existingIndex] = fallbackTable;
             else tables.push(fallbackTable);
           }
-          source = "ai-fallback";
         }
       }
     }
+
+    const enrichment = await enrichReactTables(
+      this.rootDir,
+      tables,
+      tablePrefix,
+    );
+    tables.splice(0, tables.length, ...enrichment.tables);
+    errors.push(...enrichment.warnings);
+    // Enrichment runs after discovery, so only the final tables are persisted.
+    for (const table of tables) writeFacetTable(outputDir, table);
+    writeDomainReviewTemplate(outputDir, tables, tablePrefix);
 
     writeCompactIndex(outputDir, {
       rootDir: this.rootDir,
@@ -239,7 +281,20 @@ function buildScanners(
     scanners.push(new BioCoreApplicationScanner(), new NodeMountScanner());
   }
 
-  scanners.push(new RelationshipScanner());
+  // Add semantic relationship scanner if enabled and API key is configured
+  const config = vscode.workspace.getConfiguration("fluyo-context");
+  const enableSemantic: boolean = config.get("enableSemanticScanning") ?? true;
+  const apiKey: string | undefined = config.get("typesafeApiKey");
+  const allowProjectData: boolean =
+    config.get("typesafeAllowProjectData") ?? false;
+
+  if (enableSemantic && apiKey && allowProjectData) {
+    scanners.push(new SemanticRelationshipScanner({ useSemantic: true }));
+  } else {
+    // Fall back to basic relationship scanner
+    scanners.push(new RelationshipScanner());
+  }
+
   return scanners;
 }
 
@@ -308,15 +363,20 @@ function writeEnrichPrompt(
     })
     .join("\n");
 
-  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+  const prompt = `# Fluyo: Semantic Enrichment for Kiro — ${path.basename(rootDir)}
 
-Fill only the \`Purpose\` cells in the facet blocks below.
-Rules:
+Use this prompt directly in Kiro.
+Rules for the response:
+- Preserve every existing facet, row, and column exactly; do not add or remove entities.
+- Modify only the value of \`Purpose\`.
+- Do not alter \`Description\`, \`Params\`, \`Returns\`, \`DomainConcept\`, \`BusinessRule\`, or \`Provenance\`.
+- Do not edit facet TOON files directly.
+- Do not modify source files or any files other than the requested response.
+- Return exactly one external TOON block fenced with \`\`\`toon, with no explanation before or after it.
+- Save the response in \`fluyo/context/_enrich.response.toon\`.
 - 1 sentence, business-focused (what problem it solves, not how it works)
 - Max 80 characters
 - Use \`-\` only for pure config/utility files with no business purpose
-- Preserve every table, column, row, and non-Purpose value exactly
-- Return ONLY the updated facet TOON blocks inside a \`\`\`toon block
 - Do not return meta, facet_stats, or architecture_summary
 
 ## Entities to enrich
@@ -332,6 +392,47 @@ ${blocks}\`\`\`
 `;
 
   fs.writeFileSync(promptPath, prompt, "utf-8");
+}
+
+function writeDomainReviewTemplate(
+  outputDir: string,
+  tables: TableStructure[],
+  tablePrefix: string,
+): void {
+  const reviewPath = path.join(outputDir, "domain-review.md");
+  const existing = fs.existsSync(reviewPath)
+    ? fs.readFileSync(reviewPath, "utf8")
+    : "";
+  const existingRows = new Map<string, string>();
+  for (const line of existing.split(/\r?\n/)) {
+    const cells = line.split("|").map((cell) => cell.trim());
+    if (cells.length >= 7 && cells[2] && cells[2] !== "Identity") {
+      existingRows.set(cells[2], line);
+    }
+  }
+  const rows = tables
+    .filter((table) =>
+      ["react_components", "react_hooks"].includes(
+        logicalFacetName(table.name, tablePrefix),
+      ),
+    )
+    .flatMap((table) => {
+      const logicalName = logicalFacetName(table.name, tablePrefix);
+      const name = table.columns.indexOf("Name");
+      const file = table.columns.indexOf("File");
+      return table.rows.map((row) => {
+        const identity = `${logicalName}::${row[name] ?? "-"}::${row[file] ?? "-"}`;
+        return (
+          existingRows.get(identity) ??
+          `| ${logicalName} | ${identity} | ${row[file] ?? "-"} | - | - | pending |`
+        );
+      });
+    });
+  fs.writeFileSync(
+    reviewPath,
+    `# Domain review\n\nThis file is a pending proposal generated from the current React component and hook rows.\n\nReview flow: Generate creates or adds rows, a domain expert edits DomainConcept and BusinessRule, and changes Status to \`expert\`. Update then applies only rows explicitly marked \`expert\` by identity \`facet|Name|File\`; \`pending\` rows never become ontology authority. Enrich/Copilot may update Purpose only. JSDoc failures and unavailable symbol providers do not block Generate.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n`,
+    "utf8",
+  );
 }
 
 function writeAIFallbackToon(
