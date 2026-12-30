@@ -87,7 +87,7 @@ export function applyEnrichResponse(
     }
     const responseIds = new Set<string>();
     let changed = 0;
-    const rows = response.rows.map((row) => {
+    for (const row of response.rows) {
       const id = rowIdentity(response.columns, row);
       if (responseIds.has(id) || !originalById.has(id)) {
         throw new EnrichResponseError(
@@ -104,7 +104,17 @@ export function applyEnrichResponse(
         }
       }
       if (row[purposeIndex] !== originalRow[purposeIndex]) changed++;
-      return [...row];
+    }
+    const responseById = new Map(
+      response.rows.map((row) => [rowIdentity(response.columns, row), row]),
+    );
+    const rows = original.rows.map((originalRow) => {
+      const responseRow = responseById.get(
+        rowIdentity(original.columns, originalRow),
+      )!;
+      const updated = [...originalRow];
+      updated[purposeIndex] = responseRow[purposeIndex];
+      return updated;
     });
     if (responseIds.size !== originalById.size) {
       throw new EnrichResponseError(`Faltan filas en ${logicalName}.`);

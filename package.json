@@ -25,6 +25,10 @@
         "title": "Fluyo: Copy Context to Clipboard"
       },
       {
+        "command": "fluyo-context.enrich",
+        "title": "Fluyo: Enrich Context (Semantic)"
+      },
+      {
         "command": "fluyo-context.copyEnrichPrompt",
         "title": "Fluyo: Copy Enrich Prompt to Clipboard"
       },

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { ContextGeneratorService } from "../services/ContextGeneratorService";
+import { UpdateContextService } from "../services/UpdateContextService";
 import {
   applyEnrichResponse,
   EnrichResponseError,
@@ -595,6 +596,11 @@ export async function quickPickCommand(): Promise<void> {
       label: "$(check) Apply Enrich Response",
       detail: "Validate _enrich.response.toon and apply only Purpose changes",
       cmd: "fluyo-context.applyEnrichResponse",
+    },
+    {
+      label: "$(graph) Show Relationship Graph",
+      detail: "Explore relationships between context facets",
+      cmd: "fluyo-context.showGraph",
     },
     {
       label: "$(clippy) Copy Context to Clipboard",
