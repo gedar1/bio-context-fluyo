@@ -79,9 +79,12 @@ export async function enrichReactTables(
       if (expert) {
         set(values, columns, "DomainConcept", expert.domainConcept);
         set(values, columns, "BusinessRule", expert.businessRule);
+      } else {
+        // A revoked pending review must not leave stale ontology in the row.
+        set(values, columns, "DomainConcept", "-");
+        set(values, columns, "BusinessRule", "-");
       }
 
-      const existingProvenance = get(values, columns, "Provenance");
       const provenance = [
         source("Description", docs.description ? "jsdoc" : "-"),
         source("Params", docs.params ? "jsdoc" : "-"),
@@ -93,18 +96,8 @@ export async function enrichReactTables(
               : "jsdoc"
             : "-",
         ),
-        source(
-          "DomainConcept",
-          expert
-            ? "expert"
-            : provenanceValue(existingProvenance, "DomainConcept"),
-        ),
-        source(
-          "BusinessRule",
-          expert
-            ? "expert"
-            : provenanceValue(existingProvenance, "BusinessRule"),
-        ),
+        source("DomainConcept", expert ? "expert" : "-"),
+        source("BusinessRule", expert ? "expert" : "-"),
       ]
         .filter(Boolean)
         .join(";");
@@ -125,13 +118,6 @@ function get(row: string[], columns: string[], field: string): string {
 
 function source(field: string, value: string): string {
   return value === "-" ? "" : `${field}=${value}`;
-}
-
-function provenanceValue(provenance: string, field: string): string {
-  const match = provenance
-    .split(";")
-    .find((part) => part.startsWith(`${field}=`));
-  return match?.slice(field.length + 1) || "-";
 }
 
 function set(

@@ -90,6 +90,8 @@ export class UpdateContextService {
           }
           preserveExpertProvenance(updated, facet.table.columns, savedExpert);
         } else {
+          clearExpertValue(updated, facet.table.columns, "DomainConcept");
+          clearExpertValue(updated, facet.table.columns, "BusinessRule");
           removeExpertProvenance(updated, facet.table.columns);
         }
         if (!savedPurpose || savedPurpose === "-") {
@@ -175,6 +177,15 @@ function readExpertReviewMap(outputDir: string): Map<string, ExpertValues> {
     /* A review file is optional and must not block Update. */
   }
   return map;
+}
+
+function clearExpertValue(
+  row: string[],
+  columns: string[],
+  field: string,
+): void {
+  const index = columns.indexOf(field);
+  if (index >= 0) row[index] = "-";
 }
 
 function preserveExpertValue(
