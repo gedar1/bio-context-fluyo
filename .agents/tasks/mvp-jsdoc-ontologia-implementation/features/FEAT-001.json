@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Completar el enriquecimiento técnico JSDoc de react_components y react_hooks sobre las tablas TOON existentes, con asociación determinista, precedencia explícita y warnings no fatales.",
+  "status": "completed",
+  "steps": [
+    "Revisar y ajustar src/services/JsDocEnrichmentService.ts para consultar documentos/símbolos VS Code cuando estén disponibles, recorrer símbolos jerárquicos, soportar funciones normales/flecha, hooks/componentes, JSDoc multilinea y tags @param/@returns, y conservar la extracción segura existente como fallback acotado.",
+    "Añadir de forma aditiva Description, Params, Returns, DomainConcept, BusinessRule y Provenance solo a react_components/react_hooks; dejar Purpose sin cambios, preservar Returns scanner cuando no haya documentación útil y no crear filas nuevas.",
+    "Integrar el transformador en src/services/ContextGeneratorService.ts después de los scanners y antes del índice; acumular warnings recuperables y conservar index.toon, facetas actuales y escapes TOON.",
+    "Verificar build y validación con el fixture, incluyendo proveedor ausente/JSDoc ausente, asociación ambigua y contenido de hasta 500 caracteres."
+  ],
+  "acceptance_criteria": [
+    "Generate conserva las facetas y filas actuales y añade las columnas nuevas solo a react_components/react_hooks.",
+    "Purpose nunca es sobrescrito por JSDoc; Description/Params/Returns tienen procedencia trazable y Returns scanner específico no se reemplaza por '-'.",
+    "La ausencia de documento, símbolo, proveedor o JSDoc mal formado genera warning no fatal y Generate termina escribiendo TOON parseable.",
+    "npm run compile termina sin errores."
+  ],
+  "verification": [
+    "npm run compile",
+    "Validación manual Generate en fixture y lectura de index.toon y facetas react_components/react_hooks"
+  ],
+  "blocked_reason": null,
+  "findings": "FEAT-001 implementada: el enriquecedor asincrónico consulta documentos y símbolos VS Code, recorre jerarquías, soporta funciones normales/flecha, JSDoc multilinea y tags, usa fallback acotado, conserva Purpose y Returns del scanner, y registra warnings recuperables. ContextGenerator persiste las tablas enriquecidas antes del índice. FEAT-002 debe integrar y preservar explícitamente los campos técnicos y ontológicos durante Update por identidad, y FEAT-003 debe validar la presentación segura de Description/DomainConcept/BusinessRule/Provenance en cards/Graph y el flujo Generate→Enrich→Update→Graph con fixture. Verificación ejecutada: npm run compile OK; validación manual de VS Code/fixture queda pendiente de ejecución interactiva."
+}

@@ -175,9 +175,11 @@ export class ContextGeneratorService {
       }
     }
 
-    const enrichment = enrichReactTables(this.rootDir, tables);
+    const enrichment = await enrichReactTables(this.rootDir, tables);
     tables.splice(0, tables.length, ...enrichment.tables);
     errors.push(...enrichment.warnings);
+    // Enrichment runs after discovery, so only the final tables are persisted.
+    for (const table of tables) writeFacetTable(outputDir, table);
     writeDomainReviewTemplate(outputDir, tables);
 
     writeCompactIndex(outputDir, {
