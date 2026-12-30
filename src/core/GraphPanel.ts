@@ -16,6 +16,7 @@ interface GraphEdge {
   from: string;
   to: string;
   relation: string;
+  confidence?: number; // Add confidence score from TypeSafe
 }
 
 interface GraphPayload {
@@ -151,6 +152,14 @@ export class GraphPanel {
 </body>
 </html>`;
   }
+}
+
+function serializeForHtmlScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function buildGraphData(contextDir: string): GraphData {

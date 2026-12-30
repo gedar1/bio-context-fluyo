@@ -135,13 +135,20 @@ export class ContextGeneratorService {
         const enableSemantic: boolean =
           config.get("enableSemanticScanning") ?? true;
         const apiKey: string | undefined = config.get("typesafeApiKey");
+        const allowProjectData: boolean =
+          config.get("typesafeAllowProjectData") ?? false;
         const useClassificationMode: string =
           config.get("fallbackClassificationMode") ?? "auto";
 
         let result;
 
-        // Decide which scanner to use
-        if (enableSemantic && apiKey && useClassificationMode !== "llm-only") {
+        // TypeSafe is opt-in beyond the API key because this sends project data externally.
+        if (
+          enableSemantic &&
+          allowProjectData &&
+          apiKey &&
+          useClassificationMode !== "llm-only"
+        ) {
           // Use TypeSafeFallbackScanner (fast, cheap, structured)
           const tsScanner = new TypeSafeFallbackScanner();
           result = await tsScanner.scan(this.rootDir, scanDirs, models);
@@ -175,12 +182,16 @@ export class ContextGeneratorService {
       }
     }
 
-    const enrichment = await enrichReactTables(this.rootDir, tables);
+    const enrichment = await enrichReactTables(
+      this.rootDir,
+      tables,
+      tablePrefix,
+    );
     tables.splice(0, tables.length, ...enrichment.tables);
     errors.push(...enrichment.warnings);
     // Enrichment runs after discovery, so only the final tables are persisted.
     for (const table of tables) writeFacetTable(outputDir, table);
-    writeDomainReviewTemplate(outputDir, tables);
+    writeDomainReviewTemplate(outputDir, tables, tablePrefix);
 
     writeCompactIndex(outputDir, {
       rootDir: this.rootDir,
@@ -274,8 +285,10 @@ function buildScanners(
   const config = vscode.workspace.getConfiguration("fluyo-context");
   const enableSemantic: boolean = config.get("enableSemanticScanning") ?? true;
   const apiKey: string | undefined = config.get("typesafeApiKey");
+  const allowProjectData: boolean =
+    config.get("typesafeAllowProjectData") ?? false;
 
-  if (enableSemantic && apiKey) {
+  if (enableSemantic && apiKey && allowProjectData) {
     scanners.push(new SemanticRelationshipScanner({ useSemantic: true }));
   } else {
     // Fall back to basic relationship scanner
@@ -379,6 +392,7 @@ ${blocks}\`\`\`
 function writeDomainReviewTemplate(
   outputDir: string,
   tables: TableStructure[],
+  tablePrefix: string,
 ): void {
   const reviewPath = path.join(outputDir, "domain-review.md");
   const existing = fs.existsSync(reviewPath)
@@ -392,15 +406,20 @@ function writeDomainReviewTemplate(
     }
   }
   const rows = tables
-    .filter((table) => ["react_components", "react_hooks"].includes(table.name))
+    .filter((table) =>
+      ["react_components", "react_hooks"].includes(
+        logicalFacetName(table.name, tablePrefix),
+      ),
+    )
     .flatMap((table) => {
+      const logicalName = logicalFacetName(table.name, tablePrefix);
       const name = table.columns.indexOf("Name");
       const file = table.columns.indexOf("File");
       return table.rows.map((row) => {
-        const identity = `${table.name}::${row[name] ?? "-"}::${row[file] ?? "-"}`;
+        const identity = `${logicalName}::${row[name] ?? "-"}::${row[file] ?? "-"}`;
         return (
           existingRows.get(identity) ??
-          `| ${table.name} | ${identity} | ${row[file] ?? "-"} | - | - | pending |`
+          `| ${logicalName} | ${identity} | ${row[file] ?? "-"} | - | - | pending |`
         );
       });
     });

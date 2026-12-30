@@ -103,6 +103,31 @@
           ],
           "default": "auto",
           "description": "Architecture profile used for specialized context scanners"
+        },
+        "fluyo-context.typesafeApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "TypeSafe AI API key for semantic relationship classification (get yours at https://typesafe.ai)"
+        },
+        "fluyo-context.enableSemanticScanning": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable optional semantic relationship classification using TypeSafe AI (requires API key and explicit project-data consent)"
+        },
+        "fluyo-context.typesafeAllowProjectData": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow optional TypeSafe integration to send project file paths, symbols, and bounded code samples to typesafe.ai. Review the provider's data policy before enabling."
+        },
+        "fluyo-context.fallbackClassificationMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "typesafe-only",
+            "llm-only"
+          ],
+          "default": "auto",
+          "description": "Classification mode when no entities detected by regex scanners. 'auto' tries TypeSafe first with LLM fallback, 'typesafe-only' uses only TypeSafe, 'llm-only' uses only traditional LLM"
         }
       }
     }
@@ -110,6 +135,9 @@
   "scripts": {
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch"
+  },
+  "dependencies": {
+    "@typesafe-ai/sdk": "^0.6.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

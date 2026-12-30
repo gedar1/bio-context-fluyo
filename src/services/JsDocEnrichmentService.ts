@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { TableStructure } from "../core/TableStructure";
+import { logicalFacetName } from "../core/ContextManifest";
 
 const FACETS = new Set(["react_components", "react_hooks"]);
 const MAX = 500;
@@ -27,6 +28,7 @@ type ExpertReview = { domainConcept: string; businessRule: string };
 export async function enrichReactTables(
   rootDir: string,
   tables: TableStructure[],
+  tablePrefix = "",
 ): Promise<EnrichmentResult> {
   const warnings: string[] = [];
   const warned = new Set<string>();
@@ -39,7 +41,7 @@ export async function enrichReactTables(
 
   const output: TableStructure[] = [];
   for (const table of tables) {
-    if (!FACETS.has(table.name)) {
+    if (!FACETS.has(logicalFacetName(table.name, tablePrefix))) {
       output.push(table);
       continue;
     }
@@ -67,11 +69,12 @@ export async function enrichReactTables(
       set(values, columns, "Description", docs.description ?? "-");
       set(values, columns, "Params", docs.params ?? "-");
       // Scanner-specific return information has precedence over an empty JSDoc return.
-      if (get(values, columns, "Returns") === "-") {
-        set(values, columns, "Returns", docs.returns ?? "-");
-      }
+      const scannerReturns = get(values, columns, "Returns");
+      const returnsValue =
+        scannerReturns !== "-" ? scannerReturns : (docs.returns ?? "-");
+      set(values, columns, "Returns", returnsValue);
 
-      const identity = `${table.name}|${name}|${file}`;
+      const identity = `${logicalFacetName(table.name, tablePrefix)}|${name}|${file}`;
       const expert = reviewed.get(identity);
       if (expert) {
         set(values, columns, "DomainConcept", expert.domainConcept);
@@ -84,11 +87,11 @@ export async function enrichReactTables(
         source("Params", docs.params ? "jsdoc" : "-"),
         source(
           "Returns",
-          docs.returns
-            ? "jsdoc"
-            : get(values, columns, "Returns") !== "-"
+          returnsValue !== "-"
+            ? scannerReturns !== "-"
               ? "scanner"
-              : "-",
+              : "jsdoc"
+            : "-",
         ),
         source(
           "DomainConcept",

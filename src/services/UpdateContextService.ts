@@ -42,7 +42,6 @@ export class UpdateContextService {
     const outputDir = path.join(this.rootDir, outputDirRel);
 
     const oldPurposeMap = readPurposeMap(outputDir);
-    const oldExpertMap = readExpertMap(outputDir);
     const oldEnrichedIds = new Set(
       [...oldPurposeMap.entries()]
         .filter(([, purpose]) => purpose !== "-")
@@ -50,6 +49,7 @@ export class UpdateContextService {
     );
 
     const result = await new ContextGeneratorService(this.rootDir).generate();
+    const oldExpertMap = readExpertReviewMap(outputDir);
     const currentIndex = readContextIndex(outputDir);
     const currentFacets = readContextFacets(outputDir, currentIndex);
     const currentIds = new Set<string>();
@@ -72,19 +72,25 @@ export class UpdateContextService {
           updated[purposeIndex] = savedPurpose;
         }
         if (savedExpert) {
-          preserveExpertValue(
-            updated,
-            facet.table.columns,
-            "DomainConcept",
-            savedExpert.domainConcept,
-          );
-          preserveExpertValue(
-            updated,
-            facet.table.columns,
-            "BusinessRule",
-            savedExpert.businessRule,
-          );
-          preserveExpertProvenance(updated, facet.table.columns);
+          if (savedExpert.domainConceptExpert) {
+            preserveExpertValue(
+              updated,
+              facet.table.columns,
+              "DomainConcept",
+              savedExpert.domainConcept,
+            );
+          }
+          if (savedExpert.businessRuleExpert) {
+            preserveExpertValue(
+              updated,
+              facet.table.columns,
+              "BusinessRule",
+              savedExpert.businessRule,
+            );
+          }
+          preserveExpertProvenance(updated, facet.table.columns, savedExpert);
+        } else {
+          removeExpertProvenance(updated, facet.table.columns);
         }
         if (!savedPurpose || savedPurpose === "-") {
           newEntities.add(displayName);
@@ -140,29 +146,33 @@ function isPurposeFacet(facetName: string): boolean {
   return PURPOSE_TABLES.has(facetName) || facetName.startsWith("biocore_");
 }
 
-type ExpertValues = { domainConcept: string; businessRule: string };
+type ExpertValues = {
+  domainConcept: string;
+  businessRule: string;
+  domainConceptExpert: boolean;
+  businessRuleExpert: boolean;
+};
 
-function readExpertMap(outputDir: string): Map<string, ExpertValues> {
-  const index = readContextIndex(outputDir);
+function readExpertReviewMap(outputDir: string): Map<string, ExpertValues> {
   const map = new Map<string, ExpertValues>();
-  for (const facet of readContextFacets(outputDir, index)) {
-    if (!isPurposeFacet(facet.logicalName)) continue;
-    const provenanceIndex = facet.table.columns.indexOf("Provenance");
-    const domainIndex = facet.table.columns.indexOf("DomainConcept");
-    const ruleIndex = facet.table.columns.indexOf("BusinessRule");
-    if (provenanceIndex < 0 || (domainIndex < 0 && ruleIndex < 0)) continue;
-    for (const row of facet.table.rows) {
-      const provenance = row[provenanceIndex] ?? "";
-      if (
-        !/(^|;)DomainConcept=expert(?:;|$)/.test(provenance) &&
-        !/(^|;)BusinessRule=expert(?:;|$)/.test(provenance)
-      )
-        continue;
-      map.set(entityIdentity(facet, row), {
-        domainConcept: domainIndex >= 0 ? (row[domainIndex] ?? "-") : "-",
-        businessRule: ruleIndex >= 0 ? (row[ruleIndex] ?? "-") : "-",
+  const reviewPath = path.join(outputDir, "domain-review.md");
+  if (!fs.existsSync(reviewPath)) return map;
+
+  try {
+    for (const line of fs.readFileSync(reviewPath, "utf8").split(/\r?\n/)) {
+      const cells = line.split("|").map((cell) => cell.trim());
+      if (cells.length < 7 || !cells[2] || cells[2] === "Identity") continue;
+      if (cells[6] !== "expert") continue;
+      const identity = cells[2].replace(/::/g, "|");
+      map.set(identity, {
+        domainConcept: cells[4] || "-",
+        businessRule: cells[5] || "-",
+        domainConceptExpert: cells[4] !== "-" && cells[4] !== "",
+        businessRuleExpert: cells[5] !== "-" && cells[5] !== "",
       });
     }
+  } catch {
+    /* A review file is optional and must not block Update. */
   }
   return map;
 }
@@ -177,13 +187,29 @@ function preserveExpertValue(
   if (index >= 0 && value && value !== "-") row[index] = value;
 }
 
-function preserveExpertProvenance(row: string[], columns: string[]): void {
+function preserveExpertProvenance(
+  row: string[],
+  columns: string[],
+  expert: ExpertValues,
+): void {
   const index = columns.indexOf("Provenance");
   if (index < 0) return;
   const values = new Set((row[index] ?? "").split(";").filter(Boolean));
-  values.add("DomainConcept=expert");
-  values.add("BusinessRule=expert");
-  row[index] = [...values].join(";");
+  if (expert.domainConceptExpert) values.add("DomainConcept=expert");
+  if (expert.businessRuleExpert) values.add("BusinessRule=expert");
+  row[index] = [...values].join(";") || "-";
+}
+
+function removeExpertProvenance(row: string[], columns: string[]): void {
+  const index = columns.indexOf("Provenance");
+  if (index < 0) return;
+  const values = (row[index] ?? "")
+    .split(";")
+    .filter(
+      (value) =>
+        value !== "DomainConcept=expert" && value !== "BusinessRule=expert",
+    );
+  row[index] = values.join(";") || "-";
 }
 
 function readPurposeMap(outputDir: string): Map<string, string> {
