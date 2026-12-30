@@ -346,10 +346,17 @@ function regenerateEnrichPrompt(outputDir: string, rootDir: string): void {
     ? fs.readFileSync(path.join(outputDir, "index.toon"), "utf-8")
     : "";
 
-  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+  const prompt = `# Fluyo: Semantic Enrichment for Kiro — ${path.basename(rootDir)}
 
-Fill only the \`Purpose\` cells in the facet blocks below.
-Preserve all rows and non-Purpose values. Return only updated facet TOON blocks.
+Use this prompt directly in Kiro.
+Rules for the response:
+- Preserve every existing facet, row, and column exactly; do not add or remove entities.
+- Modify only the value of \`Purpose\`.
+- Do not alter \`Description\`, \`Params\`, \`Returns\`, \`DomainConcept\`, \`BusinessRule\`, or \`Provenance\`.
+- Do not edit facet TOON files directly.
+- Do not modify source files or any files other than the requested response.
+- Return exactly one external TOON block fenced with \`\`\`toon, with no explanation before or after it.
+- Save the response in \`fluyo/context/_enrich.response.toon\`.
 
 ## Entities
 ${entityList}

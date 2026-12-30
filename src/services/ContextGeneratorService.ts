@@ -363,15 +363,20 @@ function writeEnrichPrompt(
     })
     .join("\n");
 
-  const prompt = `# Fluyo: Semantic Enrichment — ${path.basename(rootDir)}
+  const prompt = `# Fluyo: Semantic Enrichment for Kiro — ${path.basename(rootDir)}
 
-Fill only the \`Purpose\` cells in the facet blocks below.
-Rules:
+Use this prompt directly in Kiro.
+Rules for the response:
+- Preserve every existing facet, row, and column exactly; do not add or remove entities.
+- Modify only the value of \`Purpose\`.
+- Do not alter \`Description\`, \`Params\`, \`Returns\`, \`DomainConcept\`, \`BusinessRule\`, or \`Provenance\`.
+- Do not edit facet TOON files directly.
+- Do not modify source files or any files other than the requested response.
+- Return exactly one external TOON block fenced with \`\`\`toon, with no explanation before or after it.
+- Save the response in \`fluyo/context/_enrich.response.toon\`.
 - 1 sentence, business-focused (what problem it solves, not how it works)
 - Max 80 characters
 - Use \`-\` only for pure config/utility files with no business purpose
-- Preserve every table, column, row, and non-Purpose value exactly
-- Return ONLY the updated facet TOON blocks inside a \`\`\`toon block
 - Do not return meta, facet_stats, or architecture_summary
 
 ## Entities to enrich
