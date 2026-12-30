@@ -230,12 +230,21 @@ function parseDocs(block: string): Docs {
   const description = clean(
     lines.filter((line) => line && !line.startsWith("@")).join(" "),
   );
-  const params = compactTags(
-    lines,
-    /^@param\s+(?:\{([^}]+)\}\s+)?(\[?[^ ]+\]?)(?:\s+(.+))?$/,
-  );
+  const params = parseParamTags(lines);
   const returns = compactTags(lines, /^@returns?\s+(?:\{([^}]+)\}\s+)?(.+)$/);
   return { description, params, returns };
+}
+
+function parseParamTags(lines: string[]): string | undefined {
+  const values = lines.flatMap((line) => {
+    const match =
+      /^@param\s+(?:\{([^}]+)\}\s+)?(\[?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\]?)(?:\s+(.+))?$/.exec(
+        line,
+      );
+    if (!match) return [];
+    return [match[1] ? `${match[2]}: ${match[1]}` : match[2]];
+  });
+  return values.length ? clean(values.join("; ")) : undefined;
 }
 
 function compactTags(lines: string[], pattern: RegExp): string | undefined {

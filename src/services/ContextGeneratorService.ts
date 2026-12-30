@@ -425,7 +425,7 @@ function writeDomainReviewTemplate(
     });
   fs.writeFileSync(
     reviewPath,
-    `# Domain review\n\nThis file is a pending proposal generated from the current React component and hook rows.\n\nReview flow: Generate creates or adds rows, a domain expert edits DomainConcept and BusinessRule, and changes Status to \`expert\`. Update then applies only rows explicitly marked \`expert\` by identity \`facet|Name|File\`; \`pending\` rows never become ontology authority. Enrich/Copilot may update Purpose only. JSDoc failures and unavailable symbol providers do not block Generate.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\\n")}\n`,
+    `# Domain review\n\nThis file is a pending proposal generated from the current React component and hook rows.\n\nReview flow: Generate creates or adds rows, a domain expert edits DomainConcept and BusinessRule, and changes Status to \`expert\`. Update then applies only rows explicitly marked \`expert\` by identity \`facet|Name|File\`; \`pending\` rows never become ontology authority. Enrich/Copilot may update Purpose only. JSDoc failures and unavailable symbol providers do not block Generate.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n`,
     "utf8",
   );
 }
