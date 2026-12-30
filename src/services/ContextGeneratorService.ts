@@ -18,7 +18,9 @@ import { NodeControllerScanner } from "../core/scanners/node/NodeControllerScann
 import { NodeRouteScanner } from "../core/scanners/node/NodeRouteScanner";
 import { DependencyScanner } from "../core/scanners/common/DependencyScanner";
 import { RelationshipScanner } from "../core/scanners/common/RelationshipScanner";
+import { SemanticRelationshipScanner } from "../core/scanners/common/SemanticRelationshipScanner";
 import { AIFallbackScanner } from "./AIFallbackScanner";
+import { TypeSafeFallbackScanner } from "./TypeSafeFallbackScanner";
 import {
   ArchitectureProfileId,
   detectArchitectureProfile,
@@ -34,6 +36,7 @@ import { BioCoreApplicationScanner } from "../core/scanners/architecture/BioCore
 import { BioCoreProfileScanner } from "../core/scanners/architecture/BioCoreProfileScanner";
 import { BioCoreRegistryScanner } from "../core/scanners/architecture/BioCoreRegistryScanner";
 import { NodeMountScanner } from "../core/scanners/node/NodeMountScanner";
+import { enrichReactTables } from "./JsDocEnrichmentService";
 
 const ENTITY_FACETS = new Set([
   "react_components",
@@ -46,6 +49,7 @@ const ENTITY_FACETS = new Set([
   "biocore_profiles",
   "biocore_components",
   "biocore_application_components",
+  "semantic_relationships", // Added for semantic relationship classification
 ]);
 
 export interface GenerateResult {
@@ -127,8 +131,29 @@ export class ContextGeneratorService {
       }
 
       if (models.length > 0) {
-        const fallback = new AIFallbackScanner();
-        const result = await fallback.scan(this.rootDir, scanDirs, models);
+        // Check if TypeSafe is enabled and has API key
+        const enableSemantic: boolean =
+          config.get("enableSemanticScanning") ?? true;
+        const apiKey: string | undefined = config.get("typesafeApiKey");
+        const useClassificationMode: string =
+          config.get("fallbackClassificationMode") ?? "auto";
+
+        let result;
+
+        // Decide which scanner to use
+        if (enableSemantic && apiKey && useClassificationMode !== "llm-only") {
+          // Use TypeSafeFallbackScanner (fast, cheap, structured)
+          const tsScanner = new TypeSafeFallbackScanner();
+          result = await tsScanner.scan(this.rootDir, scanDirs, models);
+          source =
+            result.source === "typesafe" ? "typesafe-fallback" : "ai-fallback";
+        } else {
+          // Use traditional LLM fallback
+          const fallback = new AIFallbackScanner();
+          result = await fallback.scan(this.rootDir, scanDirs, models);
+          source = "ai-fallback";
+        }
+
         errors.push(...result.errors);
         if (result.toonContent) {
           const fallbackTables = writeAIFallbackToon(
@@ -146,10 +171,14 @@ export class ContextGeneratorService {
             if (existingIndex >= 0) tables[existingIndex] = fallbackTable;
             else tables.push(fallbackTable);
           }
-          source = "ai-fallback";
         }
       }
     }
+
+    const enrichment = enrichReactTables(this.rootDir, tables);
+    tables.splice(0, tables.length, ...enrichment.tables);
+    errors.push(...enrichment.warnings);
+    writeDomainReviewTemplate(outputDir, tables);
 
     writeCompactIndex(outputDir, {
       rootDir: this.rootDir,
@@ -239,7 +268,18 @@ function buildScanners(
     scanners.push(new BioCoreApplicationScanner(), new NodeMountScanner());
   }
 
-  scanners.push(new RelationshipScanner());
+  // Add semantic relationship scanner if enabled and API key is configured
+  const config = vscode.workspace.getConfiguration("fluyo-context");
+  const enableSemantic: boolean = config.get("enableSemanticScanning") ?? true;
+  const apiKey: string | undefined = config.get("typesafeApiKey");
+
+  if (enableSemantic && apiKey) {
+    scanners.push(new SemanticRelationshipScanner({ useSemantic: true }));
+  } else {
+    // Fall back to basic relationship scanner
+    scanners.push(new RelationshipScanner());
+  }
+
   return scanners;
 }
 
@@ -332,6 +372,29 @@ ${blocks}\`\`\`
 `;
 
   fs.writeFileSync(promptPath, prompt, "utf-8");
+}
+
+function writeDomainReviewTemplate(
+  outputDir: string,
+  tables: TableStructure[],
+): void {
+  const reviewPath = path.join(outputDir, "domain-review.md");
+  if (fs.existsSync(reviewPath)) return;
+  const rows = tables
+    .filter((table) => ["react_components", "react_hooks"].includes(table.name))
+    .flatMap((table) => {
+      const name = table.columns.indexOf("Name");
+      const file = table.columns.indexOf("File");
+      return table.rows.map(
+        (row) =>
+          `| ${table.name} | ${table.name}::${row[name] ?? "-"}::${row[file] ?? "-"} | ${row[file] ?? "-"} | - | - | pending |`,
+      );
+    });
+  fs.writeFileSync(
+    reviewPath,
+    `# Domain review\n\nReviewers may fill DomainConcept and BusinessRule. Only rows marked expert are applied by Generate/Update. Identity is facet|Name|File.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\\n")}\n`,
+    "utf8",
+  );
 }
 
 function writeAIFallbackToon(

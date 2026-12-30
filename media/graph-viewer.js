@@ -49,13 +49,16 @@
   const DEFAULT_COLOR = "#6c7086";
 
   const EDGE_COLORS = {
-    uses: "#a6e3a1",
-    injects: "#cba6f7",
-    imports: "#45475a",
+    uses: "#a6e3a1", // Verde brillante - React hooks
+    renders: "#89dceb", // Cyan - Component rendering
+    injects: "#cba6f7", // Morado - Dependency injection
+    implements: "#fab387", // Naranja - Interface implementation
+    extends: "#f5c2e7", // Rosa - Class inheritance
+    calls: "#f9e2af", // Amarillo - Direct function calls
+    configures: "#fab387", // Naranja suave - Configuration
+    imports: "#6c7086", // Gris medio - Generic imports
     declares: "#89dceb",
     mounts: "#f5c2e7",
-    implements: "#fab387",
-    extends: "#cba6f7",
   };
 
   const NODE_R = 24;
@@ -231,19 +234,24 @@
       return !connectedIds.has(nd.id);
     }).length;
     // Scale gravity: stronger when many isolated nodes exist
-    var gravityStrength = 0.008 + (isolatedCount / n) * 0.04;
+    // Increased base gravity from 0.008 to 0.025 to break circular patterns
+    var gravityStrength = 0.025 + (isolatedCount / n) * 0.08;
 
-    // Start positions on a circle to avoid symmetry collapse
+    // Start positions on a circle with random jitter to avoid symmetry collapse
     nodes.forEach(function (node, i) {
       var angle = (i / n) * 2 * Math.PI;
       var r = k * Math.sqrt(n) * 0.3;
-      node.x = Math.cos(angle) * r;
-      node.y = Math.sin(angle) * r;
+      // Add random jitter to break perfect circular symmetry
+      var jitterAngle = (Math.random() - 0.5) * 0.4;
+      var jitterRadius = (Math.random() - 0.5) * r * 0.3;
+      node.x = Math.cos(angle + jitterAngle) * (r + jitterRadius);
+      node.y = Math.sin(angle + jitterAngle) * (r + jitterRadius);
     });
 
     var temp = 100;
 
-    for (var iter = 0; iter < 200; iter++) {
+    // Increased iterations from 200 to 300 for better convergence
+    for (var iter = 0; iter < 300; iter++) {
       var disp = nodes.map(function () {
         return { x: 0, y: 0 };
       });
@@ -298,7 +306,8 @@
         node.y += (disp[i].y / d) * Math.min(d, temp);
       });
 
-      temp *= 0.92;
+      // Cool down temperature more gradually (0.92 -> 0.94) for smoother convergence
+      temp *= 0.94;
     }
     saveBasePositions();
   }
@@ -627,7 +636,7 @@
       var highlighted = isSelected || isHovered;
       var alpha = selectedNode && !isSelected ? 0.12 : 1;
 
-      drawEdge(from, to, e.relation, highlighted, alpha);
+      drawEdge(from, to, e.relation, e.confidence, highlighted, alpha);
     });
 
     // Nodes on top
@@ -685,20 +694,48 @@
     ctx.globalAlpha = 1;
   }
 
-  function drawEdge(from, to, relation, highlighted, alpha) {
+  function drawEdge(from, to, relation, confidence, highlighted, alpha) {
     var color = EDGE_COLORS[relation] || EDGE_COLORS.imports;
     var rFrom = nodeRadius(from.id),
       rTo = nodeRadius(to.id);
     var start = circleEdge(from.x, from.y, to.x, to.y, rFrom);
     var end = circleEdge(to.x, to.y, from.x, from.y, rTo);
 
-    ctx.globalAlpha = alpha;
+    // Calculate line width based on confidence
+    // Increased minimum width from 1.5 to 2 for better visibility
+    var baseWidth = 2;
+    if (confidence !== undefined) {
+      if (confidence >= 0.85) baseWidth = 3.5;
+      else if (confidence >= 0.7) baseWidth = 3;
+      else if (confidence >= 0.5) baseWidth = 2.5;
+      else baseWidth = 2;
+    }
+
+    // Calculate opacity based on confidence
+    // Increased base opacity from 0.3 to 0.5 so low-confidence edges are visible
+    var confidenceAlpha = 1;
+    if (confidence !== undefined) {
+      confidenceAlpha = 0.5 + confidence * 0.5; // 0.5-1.0 range (was 0.3-1.0)
+    }
+
+    ctx.globalAlpha = alpha * confidenceAlpha;
     ctx.strokeStyle = highlighted ? color : color + "cc";
-    ctx.lineWidth = highlighted ? 2 : 1.5;
+    ctx.lineWidth = highlighted ? baseWidth + 0.5 : baseWidth;
+
+    // Add glow effect for high confidence relationships when highlighted
+    if (highlighted && confidence !== undefined && confidence >= 0.85) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+    }
+
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
+
+    ctx.shadowBlur = 0; // Reset shadow
 
     drawArrow(
       end.x,
@@ -706,13 +743,21 @@
       Math.atan2(end.y - start.y, end.x - start.x),
       color,
       highlighted,
+      confidenceAlpha,
     );
 
     if (highlighted && relation) {
       var mx = (start.x + end.x) / 2,
         my = (start.y + end.y) / 2;
       ctx.font = "10px sans-serif";
-      var lw = ctx.measureText(relation).width + 10;
+
+      // Include confidence percentage in label if available
+      var label = relation;
+      if (confidence !== undefined) {
+        label += " (" + Math.round(confidence * 100) + "%)";
+      }
+
+      var lw = ctx.measureText(label).width + 10;
       ctx.fillStyle = "#1e1e2e";
       ctx.beginPath();
       ctx.roundRect(mx - lw / 2, my - 9, lw, 18, 4);
@@ -720,7 +765,7 @@
       ctx.fillStyle = color;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(relation, mx, my);
+      ctx.fillText(label, mx, my);
     }
 
     ctx.globalAlpha = 1;
@@ -733,7 +778,7 @@
     return { x: cx + (dx / dist) * r, y: cy + (dy / dist) * r };
   }
 
-  function drawArrow(x, y, angle, color, highlighted) {
+  function drawArrow(x, y, angle, color, highlighted, confidenceAlpha) {
     var size = highlighted ? 10 : 7;
     ctx.fillStyle = highlighted ? color : color + "cc";
     ctx.beginPath();
@@ -762,14 +807,29 @@
 
   // ── Tooltip ───────────────────────────────────────────────────────────────
 
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(
+      /[&<>\"']/g,
+      function (char) {
+        return {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        }[char];
+      },
+    );
+  }
+
   function showTooltip(node, sx, sy) {
     var color = NODE_COLORS[node.type] || DEFAULT_COLOR;
-    var html = '<div class="tt-name">' + node.label + "</div>";
+    var html = '<div class="tt-name">' + escapeHtml(node.label) + "</div>";
     html +=
       '<div class="tt-badge" style="color:' +
-      color +
+      escapeHtml(color) +
       ";border-color:" +
-      color +
+      escapeHtml(color) +
       '40">' +
       node.type.replace(/_/g, " ") +
       "</div>";
@@ -816,7 +876,30 @@
         '<div class="tt-row"><span class="tt-k">→</span><span class="tt-v">' +
         out
           .map(function (e) {
-            return "<em>" + e.to + "</em> <small>" + e.relation + "</small>";
+            var confidenceText = "";
+            var confidenceColor = "#cdd6f4";
+            if (e.confidence !== undefined) {
+              var percent = Math.round(e.confidence * 100);
+              confidenceText = " (" + percent + "%)";
+              if (e.confidence >= 0.85)
+                confidenceColor = "#a6e3a1"; // Verde - alta
+              else if (e.confidence >= 0.7)
+                confidenceColor = "#89dceb"; // Cyan - media-alta
+              else if (e.confidence >= 0.5)
+                confidenceColor = "#f9e2af"; // Amarillo - media
+              else confidenceColor = "#f38ba8"; // Rojo - baja
+            }
+            return (
+              "<em>" +
+              e.to +
+              "</em> <small>" +
+              e.relation +
+              '<span style="color:' +
+              confidenceColor +
+              '">' +
+              confidenceText +
+              "</span></small>"
+            );
           })
           .join(", ") +
         "</span></div>";
@@ -826,7 +909,27 @@
         '<div class="tt-row"><span class="tt-k">←</span><span class="tt-v">' +
         inc
           .map(function (e) {
-            return "<em>" + e.from + "</em> <small>" + e.relation + "</small>";
+            var confidenceText = "";
+            var confidenceColor = "#cdd6f4";
+            if (e.confidence !== undefined) {
+              var percent = Math.round(e.confidence * 100);
+              confidenceText = " (" + percent + "%)";
+              if (e.confidence >= 0.85) confidenceColor = "#a6e3a1";
+              else if (e.confidence >= 0.7) confidenceColor = "#89dceb";
+              else if (e.confidence >= 0.5) confidenceColor = "#f9e2af";
+              else confidenceColor = "#f38ba8";
+            }
+            return (
+              "<em>" +
+              e.from +
+              "</em> <small>" +
+              e.relation +
+              '<span style="color:' +
+              confidenceColor +
+              '">' +
+              confidenceText +
+              "</span></small>"
+            );
           })
           .join(", ") +
         "</span></div>";
@@ -1118,8 +1221,11 @@
     nodes.forEach(function (n) {
       seen.add(n.type);
     });
+
     var legend = document.getElementById("legend");
     var html = "";
+
+    // Node types legend
     seen.forEach(function (t) {
       var c = NODE_COLORS[t] || DEFAULT_COLOR;
       html +=
@@ -1129,6 +1235,18 @@
         t.replace(/_/g, " ") +
         "</span>";
     });
+
+    // Confidence scale legend (updated opacity range: 0.5-1.0)
+    html += '<span class="leg-sep">|</span>';
+    html +=
+      '<span class="leg leg-conf"><span class="leg-line" style="background:#a6e3a1; opacity:1; width:26px; height:3.5px"></span>High (85%+)</span>';
+    html +=
+      '<span class="leg leg-conf"><span class="leg-line" style="background:#89dceb; opacity:0.85; width:22px; height:3px"></span>Med (70-85%)</span>';
+    html +=
+      '<span class="leg leg-conf"><span class="leg-line" style="background:#f9e2af; opacity:0.75; width:20px; height:2.5px"></span>Low (50-70%)</span>';
+    html +=
+      '<span class="leg leg-conf"><span class="leg-line" style="background:#f38ba8; opacity:0.65; width:18px; height:2px"></span>Very Low (<50%)</span>';
+
     legend.innerHTML = html;
   }
 
