@@ -42,6 +42,7 @@ export class UpdateContextService {
     const outputDir = path.join(this.rootDir, outputDirRel);
 
     const oldPurposeMap = readPurposeMap(outputDir);
+    const oldExpertMap = readExpertMap(outputDir);
     const oldEnrichedIds = new Set(
       [...oldPurposeMap.entries()]
         .filter(([, purpose]) => purpose !== "-")
@@ -63,17 +64,32 @@ export class UpdateContextService {
         currentIds.add(identity);
         const displayName = entityDisplayName(facet, row);
         const savedPurpose = oldPurposeMap.get(identity);
+        const savedExpert = oldExpertMap.get(identity);
         const currentPurpose = row[purposeIndex] ?? "-";
+        const updated = [...row];
 
         if (savedPurpose && savedPurpose !== "-" && currentPurpose === "-") {
-          const updated = [...row];
           updated[purposeIndex] = savedPurpose;
-          return updated;
+        }
+        if (savedExpert) {
+          preserveExpertValue(
+            updated,
+            facet.table.columns,
+            "DomainConcept",
+            savedExpert.domainConcept,
+          );
+          preserveExpertValue(
+            updated,
+            facet.table.columns,
+            "BusinessRule",
+            savedExpert.businessRule,
+          );
+          preserveExpertProvenance(updated, facet.table.columns);
         }
         if (!savedPurpose || savedPurpose === "-") {
           newEntities.add(displayName);
         }
-        return row;
+        return updated;
       });
 
       writeFacetFile(outputDir, facet, {
@@ -122,6 +138,52 @@ export class UpdateContextService {
 
 function isPurposeFacet(facetName: string): boolean {
   return PURPOSE_TABLES.has(facetName) || facetName.startsWith("biocore_");
+}
+
+type ExpertValues = { domainConcept: string; businessRule: string };
+
+function readExpertMap(outputDir: string): Map<string, ExpertValues> {
+  const index = readContextIndex(outputDir);
+  const map = new Map<string, ExpertValues>();
+  for (const facet of readContextFacets(outputDir, index)) {
+    if (!isPurposeFacet(facet.logicalName)) continue;
+    const provenanceIndex = facet.table.columns.indexOf("Provenance");
+    const domainIndex = facet.table.columns.indexOf("DomainConcept");
+    const ruleIndex = facet.table.columns.indexOf("BusinessRule");
+    if (provenanceIndex < 0 || (domainIndex < 0 && ruleIndex < 0)) continue;
+    for (const row of facet.table.rows) {
+      const provenance = row[provenanceIndex] ?? "";
+      if (
+        !/(^|;)DomainConcept=expert(?:;|$)/.test(provenance) &&
+        !/(^|;)BusinessRule=expert(?:;|$)/.test(provenance)
+      )
+        continue;
+      map.set(entityIdentity(facet, row), {
+        domainConcept: domainIndex >= 0 ? (row[domainIndex] ?? "-") : "-",
+        businessRule: ruleIndex >= 0 ? (row[ruleIndex] ?? "-") : "-",
+      });
+    }
+  }
+  return map;
+}
+
+function preserveExpertValue(
+  row: string[],
+  columns: string[],
+  field: string,
+  value: string,
+): void {
+  const index = columns.indexOf(field);
+  if (index >= 0 && value && value !== "-") row[index] = value;
+}
+
+function preserveExpertProvenance(row: string[], columns: string[]): void {
+  const index = columns.indexOf("Provenance");
+  if (index < 0) return;
+  const values = new Set((row[index] ?? "").split(";").filter(Boolean));
+  values.add("DomainConcept=expert");
+  values.add("BusinessRule=expert");
+  row[index] = [...values].join(";");
 }
 
 function readPurposeMap(outputDir: string): Map<string, string> {

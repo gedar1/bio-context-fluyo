@@ -167,8 +167,18 @@ export async function enrichCommand(): Promise<void> {
         }
         rebuildCompactIndex(contextDir, rootDir, index);
       } else {
-        fs.writeFileSync(indexPath, enrichedToon, "utf-8");
-        syncIndividualToons(contextDir, enrichedToon);
+        const responseTables = parseToon(enrichedToon);
+        const updated = applyLegacyPurposeEnrichment(
+          contextDir,
+          index,
+          responseTables,
+        );
+        if (updated === 0) {
+          vscode.window.showErrorMessage(
+            "Fluyo Context: Copilot response did not contain a valid Purpose facet.",
+          );
+          return;
+        }
       }
 
       vscode.window.showInformationMessage(
@@ -262,7 +272,49 @@ function rebuildCompactIndex(
   });
 }
 
-// Parses the enriched index.toon for legacy projects and rewrites each individual .toon file
+function applyLegacyPurposeEnrichment(
+  contextDir: string,
+  index: ReturnType<typeof readContextIndex>,
+  responseTables: ReturnType<typeof parseToon>,
+): number {
+  const targets = new Map(
+    readContextFacets(contextDir, index).map((facet) => [
+      facet.logicalName,
+      facet,
+    ]),
+  );
+  let updatedCount = 0;
+  for (const response of responseTables) {
+    const target = targets.get(
+      logicalFacetName(response.name, index.tablePrefix),
+    );
+    const responsePurpose = response.columns.indexOf("Purpose");
+    const targetPurpose = target?.table.columns.indexOf("Purpose") ?? -1;
+    if (!target || responsePurpose < 0 || targetPurpose < 0) continue;
+    const responseRows = new Map(
+      response.rows.map((row) => [rowIdentity(response.columns, row), row]),
+    );
+    let changed = false;
+    const rows = target.table.rows.map((row) => {
+      const purpose = responseRows.get(
+        rowIdentity(target.table.columns, row),
+      )?.[responsePurpose];
+      if (!purpose || purpose === "-" || row[targetPurpose] === purpose)
+        return row;
+      const updated = [...row];
+      updated[targetPurpose] = purpose;
+      changed = true;
+      return updated;
+    });
+    if (changed) {
+      writeFacetFile(contextDir, target, { ...target.table, rows });
+      updatedCount++;
+    }
+  }
+  return updatedCount;
+}
+
+// Legacy indexes are updated through the same field allow-list as compact indexes.
 function syncIndividualToons(contextDir: string, indexContent: string): void {
   const sections = indexContent.split(/\n(?=---\s)/);
 

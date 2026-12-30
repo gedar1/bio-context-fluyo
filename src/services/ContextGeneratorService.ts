@@ -381,20 +381,32 @@ function writeDomainReviewTemplate(
   tables: TableStructure[],
 ): void {
   const reviewPath = path.join(outputDir, "domain-review.md");
-  if (fs.existsSync(reviewPath)) return;
+  const existing = fs.existsSync(reviewPath)
+    ? fs.readFileSync(reviewPath, "utf8")
+    : "";
+  const existingRows = new Map<string, string>();
+  for (const line of existing.split(/\r?\n/)) {
+    const cells = line.split("|").map((cell) => cell.trim());
+    if (cells.length >= 7 && cells[1] && cells[1] !== "Identity") {
+      existingRows.set(cells[1], line);
+    }
+  }
   const rows = tables
     .filter((table) => ["react_components", "react_hooks"].includes(table.name))
     .flatMap((table) => {
       const name = table.columns.indexOf("Name");
       const file = table.columns.indexOf("File");
-      return table.rows.map(
-        (row) =>
-          `| ${table.name} | ${table.name}::${row[name] ?? "-"}::${row[file] ?? "-"} | ${row[file] ?? "-"} | - | - | pending |`,
-      );
+      return table.rows.map((row) => {
+        const identity = `${table.name}::${row[name] ?? "-"}::${row[file] ?? "-"}`;
+        return (
+          existingRows.get(identity) ??
+          `| ${table.name} | ${identity} | ${row[file] ?? "-"} | - | - | pending |`
+        );
+      });
     });
   fs.writeFileSync(
     reviewPath,
-    `# Domain review\n\nReviewers may fill DomainConcept and BusinessRule. Only rows marked expert are applied by Generate/Update. Identity is facet|Name|File.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\\n")}\n`,
+    `# Domain review\n\nThis file is a pending proposal generated from the current React component and hook rows.\n\nReview flow: Generate creates or adds rows, a domain expert edits DomainConcept and BusinessRule, and changes Status to \`expert\`. Update then applies only rows explicitly marked \`expert\` by identity \`facet|Name|File\`; \`pending\` rows never become ontology authority. Enrich/Copilot may update Purpose only. JSDoc failures and unavailable symbol providers do not block Generate.\n\n| Facet | Identity | File | DomainConcept | BusinessRule | Status |\n|---|---|---|---|---|---|\n${rows.join("\\n")}\n`,
     "utf8",
   );
 }
