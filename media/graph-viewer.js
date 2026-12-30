@@ -831,13 +831,13 @@
       ";border-color:" +
       escapeHtml(color) +
       '40">' +
-      node.type.replace(/_/g, " ") +
+      escapeHtml(node.type.replace(/_/g, " ")) +
       "</div>";
 
     if (node.purpose && node.purpose !== "-") {
       html +=
         '<div class="tt-row"><span class="tt-k">Purpose</span><span class="tt-v">' +
-        node.purpose +
+        escapeHtml(node.purpose) +
         "</span></div>";
     }
 
@@ -850,9 +850,9 @@
         if (v && v !== "-") {
           html +=
             '<div class="tt-row"><span class="tt-k">' +
-            k +
+            escapeHtml(k) +
             '</span><span class="tt-v">' +
-            v +
+            escapeHtml(v) +
             "</span></div>";
         }
       });
@@ -861,7 +861,7 @@
     if (node.file) {
       html +=
         '<div class="tt-row"><span class="tt-k">File</span><span class="tt-v tt-file">' +
-        node.file +
+        escapeHtml(node.file) +
         "</span></div>";
     }
 
@@ -891,9 +891,9 @@
             }
             return (
               "<em>" +
-              e.to +
+              escapeHtml(e.to) +
               "</em> <small>" +
-              e.relation +
+              escapeHtml(e.relation) +
               '<span style="color:' +
               confidenceColor +
               '">' +
@@ -921,9 +921,9 @@
             }
             return (
               "<em>" +
-              e.from +
+              escapeHtml(e.from) +
               "</em> <small>" +
-              e.relation +
+              escapeHtml(e.relation) +
               '<span style="color:' +
               confidenceColor +
               '">' +
@@ -1330,13 +1330,13 @@
         var deg = degreeMap[n.id] || 0;
         return (
           '<div class="sb-item" data-id="' +
-          n.id +
+          escapeHtml(n.id) +
           '">' +
           '<span class="sb-dot" style="background:' +
-          color +
+          escapeHtml(color) +
           '"></span>' +
           '<span class="sb-name">' +
-          n.label +
+          escapeHtml(n.label) +
           "</span>" +
           (deg ? '<span class="sb-deg">' + deg + "</span>" : "") +
           "</div>"
@@ -1379,19 +1379,20 @@
       return e.to === node.id;
     });
 
-    var html = '<div class="sb-detail-title">' + node.label + "</div>";
+    var html =
+      '<div class="sb-detail-title">' + escapeHtml(node.label) + "</div>";
 
     if (node.purpose && node.purpose !== "-") {
       html +=
         '<div class="tt-row"><span class="tt-k">Purpose</span><span class="tt-v">' +
-        node.purpose +
+        escapeHtml(node.purpose) +
         "</span></div>";
     }
 
     if (node.file) {
       html +=
         '<div class="tt-row"><span class="tt-k">File</span><span class="tt-v tt-file">' +
-        node.file +
+        escapeHtml(node.file) +
         "</span></div>";
     }
 
@@ -1404,9 +1405,9 @@
         if (v && v !== "-") {
           html +=
             '<div class="tt-row"><span class="tt-k">' +
-            k +
+            escapeHtml(k) +
             '</span><span class="tt-v">' +
-            v +
+            escapeHtml(v) +
             "</span></div>";
         }
       });
@@ -1422,14 +1423,14 @@
           var c = EDGE_COLORS[e.relation] || "#6c7086";
           return (
             '<div class="sb-edge-row" data-id="' +
-            e.to +
+            escapeHtml(e.to) +
             '" style="--ec:' +
-            c +
+            escapeHtml(c) +
             '">' +
             "<em>" +
-            e.to +
+            escapeHtml(e.to) +
             "</em> <small>" +
-            e.relation +
+            escapeHtml(e.relation) +
             "</small></div>"
           );
         })
@@ -1446,14 +1447,14 @@
           var c = EDGE_COLORS[e.relation] || "#6c7086";
           return (
             '<div class="sb-edge-row" data-id="' +
-            e.from +
+            escapeHtml(e.from) +
             '" style="--ec:' +
-            c +
+            escapeHtml(c) +
             '">' +
             "<em>" +
-            e.from +
+            escapeHtml(e.from) +
             "</em> <small>" +
-            e.relation +
+            escapeHtml(e.relation) +
             "</small></div>"
           );
         })

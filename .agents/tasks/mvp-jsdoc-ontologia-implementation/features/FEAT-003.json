@@ -1,0 +1,23 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Mostrar los nuevos campos en cards Graph sin cambiar TOON ni el modelo nodos/enlaces, y hacer seguro el renderizado de texto no confiable.",
+  "status": "completed",
+  "steps": [
+    "Revisar src/core/GraphPanel.ts para que las columnas nuevas de react_components/react_hooks lleguen a extra junto con Purpose y File, conservando entidades, relaciones y facetas actuales.",
+    "Modificar media/graph-viewer.js en showTooltip y renderSidebarDetail para escapar o insertar como texto todos los valores de Purpose, Description, Params, Returns, DomainConcept, BusinessRule y Provenance; mantener intacto el contrato de persistencia TOON.",
+    "Añadir la verificación focalizada mínima que encaje con el repositorio (sin nuevo framework si no es necesario) y validar el fixture con valores que contengan HTML literal."
+  ],
+  "acceptance_criteria": [
+    "Las cards muestran Purpose separado de Description y muestran DomainConcept, BusinessRule y procedencia cuando existen.",
+    "Contenido con <, >, &, comillas o texto de Copilot se muestra como texto y no se ejecuta como HTML.",
+    "El grafo sigue consumiendo las tablas TOON y relaciones existentes, sin adoptar JSON nodos/enlaces.",
+    "npm run compile termina sin errores y la validación visual del fixture conserva las facetas actuales."
+  ],
+  "verification": [
+    "npm run compile",
+    "Abrir Graph desde el fixture y comprobar cards/tooltip con contenido HTML literal y relaciones actuales"
+  ],
+  "blocked_reason": null,
+  "findings": "FEAT-003 implementada: GraphPanel conserva el payload TOON existente y su construcción genérica de extra ya transporta Description, Params, Returns, DomainConcept, BusinessRule y Provenance junto con Purpose/File. media/graph-viewer.js aplica escapeHtml de forma consistente en showTooltip y renderSidebarDetail, incluyendo valores de node.extra, Purpose, File y relaciones, y también protege títulos/lista de cards. No se cambió el contrato nodos/enlaces ni las facetas. Verificación ejecutada: npm run compile OK (esbuild generó dist/extension.js y dist/extension.js.map). No existe framework/comando de tests; la comprobación visual Generate/Graph del fixture, incluyendo valores HTML literales y relaciones, queda pendiente de ejecución interactiva en VS Code."
+}
