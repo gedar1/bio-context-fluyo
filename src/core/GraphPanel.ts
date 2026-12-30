@@ -314,12 +314,18 @@ function buildGraphData(contextDir: string): GraphData {
       const from = row[fi >= 0 ? fi : 0];
       const to = row[ti >= 0 ? ti : 1];
       if (!from || !to || from === "-" || to === "-") continue;
+
+      // Extract confidence if available (from semantic_relationships table)
+      const ci = relTable.columns.indexOf("Confidence");
+      const confidence = ci >= 0 && row[ci] ? parseFloat(row[ci]) : undefined;
+
       nodeIds.add(from);
       nodeIds.add(to);
       edges.push({
         from,
         to,
         relation: ri >= 0 ? (row[ri] ?? "imports") : "imports",
+        confidence,
       });
     }
   }
