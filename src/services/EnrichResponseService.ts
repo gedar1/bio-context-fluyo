@@ -137,15 +137,16 @@ export function applyEnrichResponse(
 }
 
 function parseStrictToon(content: string): ToonTable[] {
-  if (!content.trim())
+  const normalizedContent = normalizeExternalToonFence(content);
+  if (!normalizedContent.trim())
     throw new EnrichResponseError("La respuesta TOON está vacía.");
-  const tables = parseToon(content);
+  const tables = parseToon(normalizedContent);
   if (tables.length === 0)
     throw new EnrichResponseError("La respuesta no contiene tablas TOON.");
   const seen = new Set<string>();
   let activeTable = false;
   let hasColumns = false;
-  for (const rawLine of content.split(/\r?\n/)) {
+  for (const rawLine of normalizedContent.split(/\r?\n/)) {
     const line = rawLine.trimEnd();
     if (!line.trim()) continue;
     if (line.startsWith("--- ")) {
@@ -197,6 +198,26 @@ function parseStrictToon(content: string): ToonTable[] {
       );
   }
   return tables;
+}
+
+function normalizeExternalToonFence(content: string): string {
+  const lines = content.split(/\r?\n/);
+  const first = lines.findIndex((line) => line.trim().length > 0);
+  const last =
+    lines.length -
+    1 -
+    [...lines].reverse().findIndex((line) => line.trim().length > 0);
+
+  if (
+    first >= 0 &&
+    last > first &&
+    /^```toon\s*$/.test(lines[first].trim()) &&
+    /^```\s*$/.test(lines[last].trim())
+  ) {
+    return lines.slice(first + 1, last).join("\n");
+  }
+
+  return content;
 }
 
 function rowIdentity(columns: string[], row: string[]): string {
