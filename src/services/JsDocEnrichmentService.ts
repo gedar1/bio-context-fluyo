@@ -289,15 +289,15 @@ function readReview(file: string): Map<string, ExpertReview> {
       const cells = line.split("|").map((cell) => cell.trim());
       if (
         cells.length >= 7 &&
-        cells[1] &&
-        cells[1] !== "Identity" &&
+        cells[2] &&
+        cells[2] !== "Identity" &&
         cells[6] === "expert"
       ) {
-        const identity = cells[1].replace(/::/g, "|");
-        if (cells[3] !== "-" || cells[4] !== "-") {
+        const identity = cells[2].replace(/::/g, "|");
+        if (cells[4] !== "-" || cells[5] !== "-") {
           result.set(identity, {
-            domainConcept: cells[3] || "-",
-            businessRule: cells[4] || "-",
+            domainConcept: cells[4] || "-",
+            businessRule: cells[5] || "-",
           });
         }
       }

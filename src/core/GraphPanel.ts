@@ -145,7 +145,7 @@ export class GraphPanel {
   </div>
   <div id="tooltip"></div>
   <script nonce="${nonce}">
-    window.__GRAPH__ = ${JSON.stringify(data)};
+    window.__GRAPH__ = ${serializeForHtmlScript(data)};
   </script>
   <script nonce="${nonce}" src="${viewerJsUri}"></script>
 </body>

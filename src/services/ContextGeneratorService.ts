@@ -387,8 +387,8 @@ function writeDomainReviewTemplate(
   const existingRows = new Map<string, string>();
   for (const line of existing.split(/\r?\n/)) {
     const cells = line.split("|").map((cell) => cell.trim());
-    if (cells.length >= 7 && cells[1] && cells[1] !== "Identity") {
-      existingRows.set(cells[1], line);
+    if (cells.length >= 7 && cells[2] && cells[2] !== "Identity") {
+      existingRows.set(cells[2], line);
     }
   }
   const rows = tables
