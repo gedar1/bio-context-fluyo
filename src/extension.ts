@@ -5,6 +5,8 @@ import {
   generateCommand,
   copyContextCommand,
   enrichCommand,
+  copyEnrichPromptCommand,
+  applyEnrichResponseCommand,
   updateCommand,
   showGraphCommand,
   showGraphForFileCommand,
@@ -42,6 +44,14 @@ export function activate(context: vscode.ExtensionContext): void {
       copyContextCommand,
     ),
     vscode.commands.registerCommand("fluyo-context.enrich", enrichCommand),
+    vscode.commands.registerCommand(
+      "fluyo-context.copyEnrichPrompt",
+      copyEnrichPromptCommand,
+    ),
+    vscode.commands.registerCommand(
+      "fluyo-context.applyEnrichResponse",
+      applyEnrichResponseCommand,
+    ),
     vscode.commands.registerCommand("fluyo-context.update", updateCommand),
     vscode.commands.registerCommand("fluyo-context.showGraph", () =>
       showGraphCommand(context),

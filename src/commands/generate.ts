@@ -2,7 +2,10 @@ import * as vscode from "vscode";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { ContextGeneratorService } from "../services/ContextGeneratorService";
-import { UpdateContextService } from "../services/UpdateContextService";
+import {
+  applyEnrichResponse,
+  EnrichResponseError,
+} from "../services/EnrichResponseService";
 import { GraphPanel } from "../core/GraphPanel";
 import { checkContextStaleness, StalenessInfo } from "../core/StalenessCheck";
 import {
@@ -79,6 +82,60 @@ export async function copyContextCommand(): Promise<void> {
   );
 }
 
+export async function copyEnrichPromptCommand(): Promise<void> {
+  const rootDir = await pickWorkspaceFolder();
+  if (!rootDir) return;
+  const outputDirRel: string =
+    vscode.workspace.getConfiguration("fluyo-context").get("outputDirectory") ??
+    "fluyo/context";
+  const promptPath = path.join(rootDir, outputDirRel, "_enrich.prompt.md");
+  if (!fs.existsSync(promptPath)) {
+    vscode.window.showWarningMessage(
+      "Fluyo Context: No _enrich.prompt.md found. Generate or update context first.",
+    );
+    return;
+  }
+  const content = fs.readFileSync(promptPath, "utf-8");
+  await vscode.env.clipboard.writeText(content);
+  vscode.window.showInformationMessage(
+    `Fluyo Context: _enrich.prompt.md copied to clipboard (${content.length} chars).`,
+  );
+}
+
+export async function applyEnrichResponseCommand(): Promise<void> {
+  const rootDir = await pickWorkspaceFolder();
+  if (!rootDir) return;
+  const outputDirRel: string =
+    vscode.workspace.getConfiguration("fluyo-context").get("outputDirectory") ??
+    "fluyo/context";
+  const contextDir = path.join(rootDir, outputDirRel);
+  const responsePath = path.join(contextDir, "_enrich.response.toon");
+  if (!fs.existsSync(responsePath)) {
+    vscode.window.showWarningMessage(
+      "Fluyo Context: No _enrich.response.toon found. Save Kiro's response there first.",
+    );
+    return;
+  }
+  try {
+    const summary = applyEnrichResponse(
+      contextDir,
+      rootDir,
+      fs.readFileSync(responsePath, "utf-8"),
+    );
+    vscode.window.showInformationMessage(
+      `Fluyo Context: Applied ${summary.changed} Purpose changes in ${summary.tables} facets (${summary.rows} rows).`,
+    );
+  } catch (error) {
+    const message =
+      error instanceof EnrichResponseError
+        ? error.message
+        : (error as Error).message;
+    vscode.window.showErrorMessage(
+      `Fluyo Context: Response rejected; no context files were changed. ${message}`,
+    );
+  }
+}
+
 export async function enrichCommand(): Promise<void> {
   const rootDir = await pickWorkspaceFolder();
   if (!rootDir) return;
@@ -151,38 +208,10 @@ export async function enrichCommand(): Promise<void> {
         return;
       }
 
-      const enrichedToon = toonMatch[1].trim() + "\n";
-      const index = readContextIndex(contextDir);
-      if (index.compact) {
-        const updated = applyCompactEnrichment(
-          contextDir,
-          index,
-          parseToon(enrichedToon),
-        );
-        if (updated === 0) {
-          vscode.window.showErrorMessage(
-            "Fluyo Context: Copilot response did not contain a valid Purpose facet.",
-          );
-          return;
-        }
-        rebuildCompactIndex(contextDir, rootDir, index);
-      } else {
-        const responseTables = parseToon(enrichedToon);
-        const updated = applyLegacyPurposeEnrichment(
-          contextDir,
-          index,
-          responseTables,
-        );
-        if (updated === 0) {
-          vscode.window.showErrorMessage(
-            "Fluyo Context: Copilot response did not contain a valid Purpose facet.",
-          );
-          return;
-        }
-      }
-
+      const responsePath = path.join(contextDir, "_enrich.response.toon");
+      fs.writeFileSync(responsePath, toonMatch[1].trim() + "\n", "utf-8");
       vscode.window.showInformationMessage(
-        "Fluyo Context: Enrichment complete — Purpose column updated in facet files.",
+        "Fluyo Context: Response saved to _enrich.response.toon. Review it, then run Apply Enrich Response.",
       );
     },
   );
@@ -557,9 +586,15 @@ export async function quickPickCommand(): Promise<void> {
       cmd: "fluyo-context.enrich",
     },
     {
-      label: "$(graph) Show Relationship Graph",
-      detail: "Force-directed graph of dependencies",
-      cmd: "fluyo-context.showGraph",
+      label: "$(clippy) Copy Enrich Prompt to Clipboard",
+      detail:
+        "Copy _enrich.prompt.md to Kiro, then save its response in _enrich.response.toon",
+      cmd: "fluyo-context.copyEnrichPrompt",
+    },
+    {
+      label: "$(check) Apply Enrich Response",
+      detail: "Validate _enrich.response.toon and apply only Purpose changes",
+      cmd: "fluyo-context.applyEnrichResponse",
     },
     {
       label: "$(clippy) Copy Context to Clipboard",
